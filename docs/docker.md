@@ -25,7 +25,6 @@ Start TapMap:
 ```bash
 docker run --rm \
   --network host \
-  --pid host \
   -v ~/tapmap-data:/data \
   -e TAPMAP_IN_DOCKER=1 \
   olalie/tapmap:latest
@@ -102,13 +101,16 @@ See [MQTT](mqtt.md) for MQTT configuration and notification behavior.
 
 TapMap always shows network activity.
 
-Process visibility in Docker depends on host security policies.
+With the default configuration, the container cannot see host processes, and connections are shown without process names.
+
+Process names for host processes require access to the host PID namespace and additional permissions.
 
 On Ubuntu with the default Docker AppArmor profile (`docker-default`), `SYS_PTRACE` alone was not sufficient.
 
 In this setup, process names became available with:
 
 ```bash
+--pid host
 --cap-add=SYS_PTRACE
 --security-opt apparmor=unconfined
 ```

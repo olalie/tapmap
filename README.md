@@ -55,7 +55,6 @@ Download and install the `.deb` package from the [Releases page](https://github.
 
     docker run --rm \
     --network host \
-    --pid host \
     -v ~/tapmap-data:/data \
     -e TAPMAP_IN_DOCKER=1 \
     olalie/tapmap:latest
