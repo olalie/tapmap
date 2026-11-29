@@ -136,7 +136,7 @@ Significant Connections records new applications, countries, network operators, 
 
 Open **Significant Connections** from the **INSIGHTS** menu or press **S** to view up to 500 recent events.
 
-Desktop notifications are enabled by default on Windows, Linux, and macOS. Use **Notifications (N)** in the **INSIGHTS** menu to turn them on or off.
+Desktop notifications are enabled by default on Windows, Linux, and macOS. Use **Notifications (N)** in the **INSIGHTS** menu to turn them on or off. In Docker, notifications are written to the container log instead.
 
 TapMap can publish new Significant Connections to an MQTT broker. Run the configuration wizard to set up the connection:
 
@@ -177,7 +177,7 @@ The system tray and autostart are available for desktop installations, not Docke
 
 TapMap works with the default configuration.
 
-For custom settings, see [Environment Variables](https://olalie.github.io/tapmap/environment-variables/), including [Persistent configuration on Linux](https://olalie.github.io/tapmap/environment-variables/#persistent-configuration-on-linux).
+For custom settings, see [Environment Variables](https://olalie.github.io/tapmap/environment-variables/), including [Persistent environment variables](https://olalie.github.io/tapmap/environment-variables/#persistent-environment-variables).
 
 Users running TapMap from source can also adjust settings in `config.py`.
 
@@ -253,7 +253,7 @@ Inspect connections that could not be geolocated and therefore do not appear on 
 | D   | Daily Activity Report |
 | I   | Toggle Insights panel |
 | S   | Significant Connections |
-| N   | Toggle desktop notifications (menu open) |
+| N   | Toggle notifications (menu open) |
 | U   | Unmapped public services |
 | L   | Established LAN/LOCAL services |
 | O   | Open ports |
@@ -284,10 +284,11 @@ Download the latest version from the [Releases page](https://github.com/olalie/t
 
 Available downloads:
 
-- Windows installer
-- Linux (.deb)
+- Windows installer (x64)
+- Linux (.deb, amd64)
 - macOS (Apple Silicon)
 - macOS (Intel)
+- Docker image (linux/amd64 and linux/arm64), from [Docker Hub](https://hub.docker.com/r/olalie/tapmap)
 
 Tested on:
 

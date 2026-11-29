@@ -1,10 +1,21 @@
 # Unreleased
 
+### Features
+- In Docker, TapMap now writes log messages to the container log (stderr), in addition to `tapmap.log`.
+- In Docker, TapMap now writes notifications for new Significant Connections to the container log (stdout), prefixed with `TAPMAP NOTIFICATION:` and controlled by **Notifications (N)**.
+
+### Improvements
+- The default Docker configuration no longer uses the host PID namespace (`--pid host`). Process names for host processes remain available as an explicit option.
+
 ### Fixes
 - Reduced Docker image size by excluding release installers from the build context.
 
 ### Documentation
 - Added instructions for persistent environment variables on Windows and Linux, covering both manual launch and automatic startup.
+- Documented Docker Compose with the published image, logs, notifications, time zone (`TZ`), network visibility, and the security implications of the process information options.
+- Corrected the Docker MQTT configuration command.
+- Qualified the Docker results in Backend Testing.
+- Listed supported architectures, including ARM64 for the Docker image.
 
 ## 1.14.7 - 2026-11-24
 

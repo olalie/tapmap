@@ -2,7 +2,7 @@
 
 ## Overview
 
-TapMap observes established network connections on your computer and identifies the IP addresses, ports, processes, process IDs (PIDs), and executables involved.
+TapMap observes established network connections on your computer and identifies the IP addresses and ports involved. When process information is available, TapMap also identifies the processes, process IDs (PIDs), and executables.
 
 A summary of the applications using a service is shown when you hover over a service point on the map. Click the service point to see the location, network operators, connections, and applications involved.
 
@@ -51,7 +51,9 @@ Enable **Technical details** from the **NETWORK** menu or press **T** to display
 - Process names and process IDs (PIDs)
 - Executable paths
 
-Executable paths are clickable and open the file location with the executable selected.
+Process names, PIDs, and executable paths are shown when process information is available.
+
+In desktop installations, executable paths are clickable and open the file location with the executable selected. In Docker, executable paths are shown as plain text.
 
 ## Windows
 
@@ -323,6 +325,8 @@ The color indicates the result of code-signature verification. It does not indic
 
 On Linux, TapMap uses `psutil` to identify the process and executable behind a network connection. It then uses information from the Debian/Ubuntu package system to determine the application name, creator, and verification status.
 
+Application identification and verification are limited in Docker. See [Docker](docker.md#application-information).
+
 Linux does not provide the same application verification model as Windows or macOS. The verification status is therefore based on package integrity and information from configured APT repositories, as described below.
 
 ### Application name
@@ -472,7 +476,7 @@ An unknown application or yellow verification status should therefore not by its
 
 Application information depends on information made available by the operating system.
 
-Each network connection is attributed to the operating system process holding it. If an application uses a separate helper, runtime, or interpreter for the connection, such as Python, Node.js, or Bun, TapMap may identify that process rather than the application that launched it.
+When process information is available, a network connection is attributed to the operating system process holding it. If an application uses a separate helper, runtime, or interpreter for the connection, such as Python, Node.js, or Bun, TapMap may identify that process rather than the application that launched it.
 
 TapMap does not maintain its own database of verified applications and does not decide whether software is safe or malicious.
 
