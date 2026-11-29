@@ -12,12 +12,10 @@ from typing import Any, ClassVar
 import pytest
 
 from tapmap.notifications.desktop import (
-    _REASON_LABELS,
     DesktopNotificationChannel,
-    _format_reasons,
-    _notification_text,
     create_desktop_notification_channel,
 )
+from tapmap.notifications.text import notification_text
 
 
 def _event(**overrides: object) -> dict[str, Any]:
@@ -64,41 +62,6 @@ def test_activate_is_a_noop_without_an_on_activate_callback() -> None:
     channel = DesktopNotificationChannel(lambda _event: None, enabled=True)
 
     channel.activate()
-
-
-def test_format_reasons_maps_known_reasons_to_labels() -> None:
-    assert _format_reasons(["new_country", "new_app"]) == "New country, New application"
-
-
-def test_every_significant_connection_reason_has_a_desktop_notification_label() -> None:
-    """Require a desktop notification label for every significance reason."""
-    from tapmap.state import significance
-
-    reasons = {
-        significance.REASON_NEW_APP,
-        significance.REASON_NEW_COUNTRY,
-        significance.REASON_NEW_PROVIDER,
-        significance.REASON_NEW_PORT,
-        significance.REASON_VERIFICATION_FAILED,
-    }
-
-    assert reasons <= _REASON_LABELS.keys()
-
-
-def test_notification_text_includes_app_name_and_country() -> None:
-    title, body = _notification_text(_event(app_name="Firefox", country="Germany"))
-
-    assert "Firefox" not in title
-    assert "New country" in title
-    assert "Firefox" in body
-    assert "Germany" in body
-
-
-def test_notification_text_falls_back_for_missing_app_name_and_country() -> None:
-    _title, body = _notification_text(_event(app_name=None, country=None))
-
-    assert "Unknown application" in body
-    assert "an unknown location" in body
 
 
 def test_other_platform_returns_none(
@@ -213,7 +176,7 @@ def test_windows_sender_shows_toast_with_expected_text(
     toaster = _FakeWindowsToaster.instances[-1]
     assert toaster.application_text == "no.tip.tapmap"
     assert len(toaster.shown) == 1
-    assert toaster.shown[0].text_fields == list(_notification_text(event))
+    assert toaster.shown[0].text_fields == list(notification_text(event))
 
 
 def test_windows_toaster_creation_failure_returns_none_and_logs_error(

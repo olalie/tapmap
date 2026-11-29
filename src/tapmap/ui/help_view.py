@@ -475,12 +475,18 @@ def render_help() -> list[Any]:
         html.P("Missing historical verification status is shown as Unknown."),
         html.P("TapMap keeps the most recent 500 Significant Connections."),
         html.P(
-            "Desktop and MQTT notifications start after 7 active Insights days by default. "
+            "Notifications start after 7 active Insights days by default. "
             "Significant Connections are recorded during the learning period."
         ),
         html.H3("Desktop notifications"),
         html.P(
             "Desktop notifications are enabled by default on Windows, Linux, and macOS. "
+            "Use Notifications (N) in the INSIGHTS menu to turn them on or off."
+        ),
+        html.H3("Docker log notifications"),
+        html.P(
+            "In Docker, notifications are written to the container log instead, as lines "
+            "starting with TAPMAP NOTIFICATION:. They are enabled by default. "
             "Use Notifications (N) in the INSIGHTS menu to turn them on or off."
         ),
         html.H3("MQTT notifications"),

@@ -9,6 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .text import notification_text
+
 logger = logging.getLogger(__name__)
 
 APP_NAME = "TapMap"
@@ -16,14 +18,6 @@ APP_NAME = "TapMap"
 # Linux desktop file (no.tip.tapmap / no.tip.tapmap.desktop).
 WINDOWS_AUMID = "no.tip.tapmap"
 LINUX_ICON_NAME = "tapmap"
-
-_REASON_LABELS = {
-    "new_app": "New application",
-    "new_country": "New country",
-    "new_provider": "New network operator",
-    "new_port": "New port",
-    "verification_failed": "Verification failed",
-}
 
 
 class DesktopNotificationChannel:
@@ -76,19 +70,6 @@ def create_desktop_notification_channel(
     return DesktopNotificationChannel(sender, enabled=enabled, on_activate=on_activate)
 
 
-def _format_reasons(reasons: list[str]) -> str:
-    """Format significance reasons for display in a notification."""
-    return ", ".join(_REASON_LABELS.get(r, str(r)) for r in reasons)
-
-
-def _notification_text(event: dict[str, Any]) -> tuple[str, str]:
-    """Build a (title, body) pair describing one Significant Connection event."""
-    app_name = event.get("app_name") or "Unknown application"
-    reasons = _format_reasons(event.get("reasons"))
-    country = event.get("country") or "an unknown location"
-    return reasons, f"{app_name} — {country}"
-
-
 def _build_windows_sender(icon_path: Path) -> Callable[[dict[str, Any]], None] | None:
     """Build a Windows toast sender via windows-toasts, or None if unavailable."""
     try:
@@ -129,7 +110,7 @@ def _build_windows_sender(icon_path: Path) -> Callable[[dict[str, Any]], None] |
 
     def send(event: dict[str, Any]) -> None:
         """Show one Significant Connection event as a Windows toast."""
-        title, body = _notification_text(event)
+        title, body = notification_text(event)
         toast = Toast()
         toast.text_fields = [title, body]
         toast.on_failed = handle_failed
@@ -161,7 +142,7 @@ def _build_linux_sender() -> Callable[[dict[str, Any]], None] | None:
     def send(event: dict[str, Any]) -> None:
         # One blocking D-Bus call; needs no GLib main loop, so this is safe to
         # call from the Werkzeug worker thread.
-        title, body = _notification_text(event)
+        title, body = notification_text(event)
         Notify.Notification.new(title, body, LINUX_ICON_NAME).show()
 
     return send
@@ -192,7 +173,7 @@ def _build_macos_sender() -> tuple[Callable[[dict[str, Any]], None], Callable[[]
         )
 
     def send(event: dict[str, Any]) -> None:
-        title, body = _notification_text(event)
+        title, body = notification_text(event)
         content = UN.UNMutableNotificationContent.alloc().init()
         content.setTitle_(title)
         content.setBody_(body)

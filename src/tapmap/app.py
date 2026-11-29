@@ -106,6 +106,7 @@ from .mqtt_cli import run_configure_mqtt
 from .mqtt_config import load_mqtt_config, mqtt_config_path
 from .notifications.channel import NotificationChannel, dispatch_notification
 from .notifications.desktop import create_desktop_notification_channel
+from .notifications.docker_log import DockerLogNotificationChannel
 from .notifications.mqtt import create_mqtt_channel
 from .runtime import AppMeta, RuntimeContext, build_runtime
 from .tray import create_tray_icon
@@ -261,9 +262,18 @@ class TapMap:
                 enabled=self.settings.desktop_notifications,
             )
         )
+        self.docker_log_notification_channel = (
+            DockerLogNotificationChannel(enabled=self.settings.desktop_notifications)
+            if self.runtime.is_docker
+            else None
+        )
         self.notification_channels: list[NotificationChannel] = [
             channel
-            for channel in (self.mqtt_channel, self.desktop_notification_channel)
+            for channel in (
+                self.mqtt_channel,
+                self.desktop_notification_channel,
+                self.docker_log_notification_channel,
+            )
             if channel is not None
         ]
         self.connection_analyzer = ConnectionAnalyzer(
@@ -1499,6 +1509,8 @@ class TapMap:
             self._save_settings()
             if self.desktop_notification_channel is not None:
                 self.desktop_notification_channel.enabled = new_value
+            if self.docker_log_notification_channel is not None:
+                self.docker_log_notification_channel.enabled = new_value
 
             class_name = "mx-btn mx-btn--menu mx-btn--toggle"
             if new_value:
