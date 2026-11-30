@@ -93,6 +93,8 @@ Conclusion:
 - package ownership and repository lookups add smaller secondary costs
 - the existing AppInfo cache is effective after the initial lookup
 
+Note: Linux verification no longer uses `dpkg -V` or `apt-cache policy`. TapMap now compares only the executable with the checksum recorded by its installed package. See [Application Information](application-information.md#package-checksum).
+
 ### Summary of measurement findings
 
 The measurements confirm that AppInfo processing accounts for the observed startup delay, with most of the time spent in a small number of operating-system-specific operations.

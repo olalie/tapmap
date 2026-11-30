@@ -104,53 +104,63 @@ def _identity(*, name: str = "curl", creator: str = "Unknown") -> ApplicationMet
     )
 
 
-def test_resolve_verification_repo_backed_verified_package_is_verified(monkeypatch) -> None:
-    """Ownership, clean integrity, and repo provenance together yield PackageVerified/VERIFIED."""
+def test_resolve_verification_matching_checksum_is_verified(monkeypatch) -> None:
+    """A package-owned executable matching its recorded checksum is PackageVerified/VERIFIED."""
     backend = LinuxAppInfoBackend()
 
-    monkeypatch.setattr(pkg_info, "find_owning_package", lambda path: "curl")
-    monkeypatch.setattr(pkg_info, "verify_package_integrity", lambda package, real_path: True)
-    monkeypatch.setattr(pkg_info, "is_repo_backed", lambda package: True)
+    monkeypatch.setattr(pkg_info, "find_owning_package", lambda path: "tapmap")
+    monkeypatch.setattr(
+        pkg_info,
+        "check_executable_checksum",
+        lambda package, real_path: pkg_info.ChecksumResult.MATCH,
+    )
 
-    metadata = backend.resolve_verification("/usr/bin/curl", _identity())
+    metadata = backend.resolve_verification(
+        "/usr/bin/tapmap", _identity(name="tapmap", creator="Ola Lie <ola@tip.no>")
+    )
 
-    assert metadata.name == "curl"
-    assert metadata.creator == "Unknown"
+    assert metadata.name == "tapmap"
+    assert metadata.creator == "Ola Lie <ola@tip.no>"
     assert metadata.verification_status == VerificationStatus.VERIFIED
     assert metadata.signature_state == "PackageVerified"
     assert metadata.signature_state_details is None
     assert humanize_camel_case(metadata.signature_state) == "Package verified"
 
 
-def test_resolve_verification_locally_installed_deb_is_unknown(monkeypatch) -> None:
-    """A package with clean integrity but no configured repo source is UNKNOWN, not VERIFIED."""
-    backend = LinuxAppInfoBackend()
-
-    monkeypatch.setattr(pkg_info, "find_owning_package", lambda path: "tapmap")
-    monkeypatch.setattr(pkg_info, "verify_package_integrity", lambda package, real_path: True)
-    monkeypatch.setattr(pkg_info, "is_repo_backed", lambda package: False)
-
-    metadata = backend.resolve_verification(
-        "/usr/bin/tapmap", _identity(name="tapmap", creator="Ola Lie <ola@tip.no>")
-    )
-
-    assert metadata.verification_status == VerificationStatus.UNKNOWN
-    assert metadata.signature_state == "PackageSourceUnverified"
-    assert humanize_camel_case(metadata.signature_state) == "Package source unverified"
-
-
-def test_resolve_verification_package_modified_fails_verification(monkeypatch) -> None:
-    """A package-owned file whose contents no longer match dpkg's record is FAILED."""
+def test_resolve_verification_checksum_mismatch_fails_verification(monkeypatch) -> None:
+    """A package-owned executable whose contents differ from the recorded checksum is FAILED."""
     backend = LinuxAppInfoBackend()
 
     monkeypatch.setattr(pkg_info, "find_owning_package", lambda path: "curl")
-    monkeypatch.setattr(pkg_info, "verify_package_integrity", lambda package, real_path: False)
+    monkeypatch.setattr(
+        pkg_info,
+        "check_executable_checksum",
+        lambda package, real_path: pkg_info.ChecksumResult.MISMATCH,
+    )
 
     metadata = backend.resolve_verification("/usr/bin/curl", _identity())
 
     assert metadata.verification_status == VerificationStatus.FAILED
     assert metadata.signature_state == "PackageModified"
     assert humanize_camel_case(metadata.signature_state) == "Package modified"
+
+
+def test_resolve_verification_unavailable_checksum_is_unknown(monkeypatch) -> None:
+    """Missing checksum evidence is UNKNOWN, never FAILED."""
+    backend = LinuxAppInfoBackend()
+
+    monkeypatch.setattr(pkg_info, "find_owning_package", lambda path: "curl")
+    monkeypatch.setattr(
+        pkg_info,
+        "check_executable_checksum",
+        lambda package, real_path: pkg_info.ChecksumResult.UNAVAILABLE,
+    )
+
+    metadata = backend.resolve_verification("/usr/bin/curl", _identity())
+
+    assert metadata.verification_status == VerificationStatus.UNKNOWN
+    assert metadata.signature_state == "PackageChecksumUnavailable"
+    assert humanize_camel_case(metadata.signature_state) == "Package checksum unavailable"
 
 
 def test_resolve_verification_handles_package_removed_between_identity_and_verification(
@@ -186,13 +196,13 @@ def test_resolve_verification_checks_integrity_against_the_resolved_real_path(
 
     seen: list[tuple[str, str]] = []
 
-    def record_and_confirm(package: str, real_path: str) -> bool:
+    def record_and_confirm(package: str, real_path: str) -> pkg_info.ChecksumResult:
+        """Record the checksum lookup arguments and return a match."""
         seen.append((package, real_path))
-        return True
+        return pkg_info.ChecksumResult.MATCH
 
     monkeypatch.setattr(pkg_info, "find_owning_package", lambda path: "curl")
-    monkeypatch.setattr(pkg_info, "verify_package_integrity", record_and_confirm)
-    monkeypatch.setattr(pkg_info, "is_repo_backed", lambda package: True)
+    monkeypatch.setattr(pkg_info, "check_executable_checksum", record_and_confirm)
 
     backend.resolve_verification(str(symlink), _identity())
 

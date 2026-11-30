@@ -40,8 +40,8 @@ class VerificationStatus(StrEnum):
     """Platform-independent verification result used internally by AppInfo.
 
     Windows and macOS derive the result from platform code-signing and
-    verification information. Linux maps package integrity and APT repository
-    information to the same internal result.
+    verification information. Linux maps the comparison of the executable with
+    its package's recorded checksum to the same internal result.
     """
 
     VERIFIED = "verified"

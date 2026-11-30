@@ -1,11 +1,18 @@
-"""Debian package provenance inspection via dpkg and apt-cache."""
+"""Debian package ownership, metadata and recorded checksum inspection via dpkg."""
 
 from __future__ import annotations
 
+import hashlib
+import os
+import stat
 import subprocess
-from typing import Final
+from enum import StrEnum
+from typing import BinaryIO, Final
 
 _SUBPROCESS_TIMEOUT_S: Final[float] = 5.0
+_DPKG_INFO_DIR: Final[str] = "/var/lib/dpkg/info"
+_READ_CHUNK_SIZE: Final[int] = 1 << 20
+_MD5_HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdef")
 
 _GENERIC_MAINTAINERS = frozenset(
     {
@@ -34,87 +41,92 @@ def find_owning_package(real_path: str) -> str | None:
     return package or None
 
 
-def _dpkg_verify_flagged_paths(verify_output: str) -> set[str]:
-    """Return the pathnames dpkg -V reports a check failure or missing-file for.
+class ChecksumResult(StrEnum):
+    """Outcome of comparing an executable with its package's recorded checksum."""
 
-    Parses the fixed --verify-format=rpm layout: a 9-character check string
-    (or the literal "missing"), an optional "c" conffile marker, then the
-    pathname, optionally followed by a parenthesized error message.
+    MATCH = "match"
+    MISMATCH = "mismatch"
+    UNAVAILABLE = "unavailable"
+
+
+def check_executable_checksum(package: str, real_path: str) -> ChecksumResult:
+    """Compare real_path with the MD5 checksum package recorded for it at installation.
+
+    Return MATCH or MISMATCH only when a well-formed recorded checksum and the
+    file's contents are both available. Return UNAVAILABLE when the package
+    records no checksum for real_path, the recorded checksum is malformed, or
+    the file cannot be read as a regular file.
     """
-    flagged = set()
-    for line in verify_output.splitlines():
-        tokens = line.split()
-        if len(tokens) < 2:
-            continue
-        path_tokens = tokens[2:] if tokens[1] == "c" else tokens[1:]
-        path = " ".join(path_tokens)
-        if " (" in path:
-            path = path.split(" (", 1)[0]
-        if path:
-            flagged.add(path)
-    return flagged
+    expected = _recorded_md5(f"{_DPKG_INFO_DIR}/{package}.md5sums", real_path)
+    if expected is None:
+        return ChecksumResult.UNAVAILABLE
+
+    actual = _file_md5(real_path)
+    if actual is None:
+        return ChecksumResult.UNAVAILABLE
+
+    return ChecksumResult.MATCH if actual == expected else ChecksumResult.MISMATCH
 
 
-def verify_package_integrity(package: str, real_path: str) -> bool:
-    """Return True if dpkg -V finds no integrity problem for real_path specifically.
+def _recorded_md5(md5sums_path: str, real_path: str) -> str | None:
+    """Return the lowercase MD5 recorded for real_path in a dpkg md5sums file.
 
-    A problem reported for a different file owned by the same package does
-    not affect this result. dpkg -V's exit code does not indicate whether
-    problems were found (problems are reported via stdout regardless of
-    exit code); a nonzero exit means the verification itself could not be
-    completed (e.g. the package can no longer be found) and is never
-    treated as clean.
+    Return None if the file is unreadable, has no entry for real_path, or the
+    entry's checksum is not 32 hexadecimal digits.
     """
+    # md5sums lines are "<md5>  <path without leading slash>"; some third-party
+    # packages (e.g. gh) record the path with a leading "./", which dpkg accepts.
+    wanted_path = os.fsencode(real_path.lstrip("/"))
+    md5sums = _open_regular_file(md5sums_path)
+    if md5sums is None:
+        return None
+
     try:
-        result = subprocess.run(
-            ["dpkg", "-V", package],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_SUBPROCESS_TIMEOUT_S,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-    if result.returncode != 0:
-        return False
-
-    return real_path not in _dpkg_verify_flagged_paths(result.stdout)
+        with md5sums:
+            for line in md5sums:
+                checksum, separator, path = line.rstrip(b"\n").partition(b"  ")
+                if separator and path.removeprefix(b"./") == wanted_path:
+                    recorded = checksum.decode("ascii", errors="replace").lower()
+                    is_well_formed = len(recorded) == 32 and set(recorded) <= _MD5_HEX_DIGITS
+                    return recorded if is_well_formed else None
+    except OSError:
+        return None
+    return None
 
 
-def _installed_version_has_repo_source(policy_output: str) -> bool:
-    """Return True if apt-cache policy's installed-version block cites a repo URL."""
-    lines = policy_output.splitlines()
-    marker = next((i for i, line in enumerate(lines) if line.lstrip().startswith("***")), None)
-    if marker is None or marker + 1 >= len(lines):
-        return False
+def _file_md5(path: str) -> str | None:
+    """Return the lowercase MD5 of path's contents, or None if it cannot be read."""
+    file = _open_regular_file(path)
+    if file is None:
+        return None
 
-    # Source lines are indented deeper than the version markers above them; a
-    # line at or below that depth starts the next version's block.
-    block_indent = len(lines[marker + 1]) - len(lines[marker + 1].lstrip(" "))
-    for line in lines[marker + 1 :]:
-        if len(line) - len(line.lstrip(" ")) < block_indent:
-            break
-        if "://" in line:
-            return True
-    return False
-
-
-def is_repo_backed(package: str) -> bool:
-    """Return True if package's installed version is available from a configured APT repo."""
+    # Integrity comparison against dpkg's record, not a security primitive;
+    # usedforsecurity=False keeps MD5 available on FIPS-restricted systems.
+    digest = hashlib.md5(usedforsecurity=False)
     try:
-        result = subprocess.run(
-            ["apt-cache", "policy", package],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_SUBPROCESS_TIMEOUT_S,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    if result.returncode != 0:
-        return False
-    return _installed_version_has_repo_source(result.stdout)
+        with file:
+            while chunk := file.read(_READ_CHUNK_SIZE):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _open_regular_file(path: str) -> BinaryIO | None:
+    """Open a regular file for binary reading, or return None if unavailable."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+
+    try:
+        is_regular_file = stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError:
+        is_regular_file = False
+    if not is_regular_file:
+        os.close(fd)
+        return None
+    return os.fdopen(fd, "rb")
 
 
 def find_creator(package: str) -> str | None:

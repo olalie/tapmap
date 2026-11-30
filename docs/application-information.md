@@ -327,7 +327,7 @@ On Linux, TapMap uses `psutil` to identify the process and executable behind a n
 
 Application identification and verification are limited in Docker. See [Docker](docker.md#application-information).
 
-Linux does not provide the same application verification model as Windows or macOS. The verification status is therefore based on package integrity and information from configured APT repositories, as described below.
+Linux does not provide the same application verification model as Windows or macOS. The Debian/Ubuntu package system does not provide per-executable code-signing information comparable to Windows or macOS. The verification status is therefore based on the checksum recorded by the installed package, as described below.
 
 ### Application name
 
@@ -405,9 +405,9 @@ TapMap does not use generic Ubuntu package maintainers as the application creato
 
 If no package owns the executable, the `Maintainer` field cannot be obtained, or the maintainer is a generic Ubuntu distribution maintainer, the creator is shown as **Unknown**.
 
-### Package integrity and APT repository
+### Package checksum
 
-TapMap uses package integrity and information from configured APT repositories to determine the color shown for an application.
+Installed Debian/Ubuntu packages can provide recorded MD5 checksums for their files. TapMap compares the executable with the checksum recorded for it by the installed package.
 
 ```text
         executable path
@@ -422,40 +422,42 @@ TapMap uses package integrity and information from configured APT repositories t
          no         yes
           │          │
           ▼          ▼
-         🟡      dpkg -V <package>
-                     │
-           Does dpkg -V verify
-        the executable as unchanged?
-                 │          │
-                no         yes
-                 │          │
-                 ▼          ▼
-                🔴     apt-cache policy
-                         <package>
-                             │
-                  Is the installed version
-                     available from a
-                  configured APT repository?
-                       │          │
-                      no         yes
-                       │          │
-                       ▼          ▼
-                      🟡          🟢
+         🟡     checksum recorded
+                for the executable
+                 by the package?
+                  │          │
+                 no         yes
+                  │          │
+                  ▼          ▼
+                 🟡     executable readable?
+                          │          │
+                         no         yes
+                          │          │
+                          ▼          ▼
+                         🟡     executable matches
+                               the recorded checksum?
+                                  │          │
+                                 no         yes
+                                  │          │
+                                  ▼          ▼
+                                 🔴          🟢
 ```
 <table>
   <tr>
     <td>🟢</td>
-    <td>The executable is unchanged from the installed package, and the installed package version is available from a configured APT repository.</td>
+    <td>The executable matches the checksum recorded by the installed package.</td>
   </tr>
   <tr>
     <td>🔴</td>
-    <td>The executable belongs to an installed package, but the executable has been modified or cannot be verified against the installed package.</td>
+    <td>The executable does not match the checksum recorded by the installed package.</td>
   </tr>
   <tr>
     <td>🟡</td>
-    <td>TapMap cannot complete both checks. Either the executable does not belong to an installed package, or the installed package version is not available from a configured APT repository.</td>
+    <td>TapMap cannot compare the executable with a recorded checksum. The executable does not belong to an installed package, the package records no valid checksum for it, or the executable cannot be read.</td>
   </tr>
 </table>
+
+A matching checksum indicates that the executable matches the checksum recorded by the installed package. It does not authenticate the publisher and does not show where the package was obtained. MD5 detects changes to the file, but does not protect against deliberate manipulation by someone with administrative access.
 
 The colors do not indicate whether an application is safe or malicious. For example, software installed outside the Debian/Ubuntu package system may be legitimate but will normally be shown in yellow.
 

@@ -1,4 +1,4 @@
-"""Linux AppInfo backend: dpkg/apt package provenance (Debian/Ubuntu only)."""
+"""Linux AppInfo backend: dpkg package ownership and recorded checksums (Debian/Ubuntu only)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import os
 
 from . import linux_package_info
 from .app_info import ApplicationMetadata, VerificationStatus, _get_creator
+from .linux_package_info import ChecksumResult
 
 
 def _get_best_app_name(exe_path: str, package: str) -> str:
@@ -21,7 +22,7 @@ def _get_best_app_name(exe_path: str, package: str) -> str:
 
 
 class LinuxAppInfoBackend:
-    """Resolve ApplicationMetadata using dpkg package ownership and apt repo provenance."""
+    """Resolve ApplicationMetadata using dpkg package ownership and recorded checksums."""
 
     def resolve_identity(self, exe_path: str) -> ApplicationMetadata:
         """Resolve name/creator for one executable path (uncached).
@@ -54,9 +55,10 @@ class LinuxAppInfoBackend:
     def resolve_verification(
         self, exe_path: str, identity: ApplicationMetadata
     ) -> ApplicationMetadata:
-        """Resolve package integrity and repo provenance for one executable path.
+        """Resolve verification status using the executable's recorded package checksum.
 
-        Only called when resolve_identity() found an owning package.
+        Return FAILED on a confirmed mismatch and UNKNOWN when the
+        comparison cannot be completed.
         """
         real_path = os.path.realpath(exe_path)
         package = linux_package_info.find_owning_package(real_path)
@@ -71,7 +73,9 @@ class LinuxAppInfoBackend:
                 signature_state_details=None,
             )
 
-        if not linux_package_info.verify_package_integrity(package, real_path):
+        checksum_result = linux_package_info.check_executable_checksum(package, real_path)
+
+        if checksum_result is ChecksumResult.MISMATCH:
             return ApplicationMetadata(
                 name=identity.name,
                 creator=identity.creator,
@@ -80,12 +84,12 @@ class LinuxAppInfoBackend:
                 signature_state_details=None,
             )
 
-        if not linux_package_info.is_repo_backed(package):
+        if checksum_result is ChecksumResult.UNAVAILABLE:
             return ApplicationMetadata(
                 name=identity.name,
                 creator=identity.creator,
                 verification_status=VerificationStatus.UNKNOWN,
-                signature_state="PackageSourceUnverified",
+                signature_state="PackageChecksumUnavailable",
                 signature_state_details=None,
             )
 
