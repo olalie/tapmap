@@ -195,8 +195,19 @@ class AppInfo:
 
         return None
 
+    def filesystem_key(self, pid: int | None) -> str | None:
+        """Return the filesystem key for the process identified by pid.
+
+        Return None for TapMap's own filesystem, a missing PID, or an
+        unavailable backend.
+        """
+        return self._backend.filesystem_key(pid) if self._backend is not None else None
+
     def enrich(self, connections: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Enrich connection dictionaries in-place using exe and pid.
+
+        Set app_filesystem_key and the app_* metadata fields on each
+        connection with an exe path.
 
         Args:
             connections: List of connection dicts.
@@ -216,7 +227,9 @@ class AppInfo:
                 continue
 
             pid = conn.get("pid")
-            metadata = self.lookup(exe, pid if isinstance(pid, int) else None)
+            filesystem_key = self.filesystem_key(pid if isinstance(pid, int) else None)
+            metadata = self.lookup(exe, filesystem_key)
+            conn["app_filesystem_key"] = filesystem_key
             conn["app_name"] = metadata.name
             conn["app_creator"] = metadata.creator
             conn["app_verification_status"] = (
@@ -229,16 +242,15 @@ class AppInfo:
 
         return connections
 
-    def lookup(self, exe_path: str, pid: int | None = None) -> ApplicationMetadata:
-        """Look up application metadata for an executable path of process pid.
+    def lookup(self, exe_path: str, filesystem_key: str | None = None) -> ApplicationMetadata:
+        """Look up application metadata for an executable path in the given filesystem.
 
         Resolve identity synchronously on a cache miss and return without
         waiting for verification, which runs in the background. name is
         always populated; verification_status and creator may be None until
-        verification completes. Without pid, exe_path refers to TapMap's own
-        filesystem.
+        verification completes. filesystem_key comes from filesystem_key();
+        None means TapMap's own filesystem.
         """
-        filesystem_key = self._backend.filesystem_key(pid) if self._backend is not None else None
         key = (filesystem_key, os.path.normcase(exe_path))
 
         with self._lock:
@@ -334,24 +346,22 @@ class AppInfo:
             self._cache_put(key, result)
             self._inflight.discard(key)
 
-    def resolved_for(self, exe_paths: Iterable[str]) -> dict[str, ApplicationMetadata]:
-        """Return already-resolved metadata for exe_paths.
+    def resolved_for(
+        self, application_keys: Iterable[tuple[str | None, str]]
+    ) -> dict[tuple[str | None, str], ApplicationMetadata]:
+        """Return cached, completed metadata for the given application keys.
 
-        Never triggers verification or touches LRU order. Omits exe paths
-        that aren't cached or still pending. Where an exe path is cached for
-        several filesystems, use the most recently used entry. Keyed by the
-        caller's original (not normcased) exe_path.
+        Exclude uncached applications and those awaiting verification.
+        Preserve the supplied keys without starting verification or
+        changing cache order.
         """
+        resolved: dict[tuple[str | None, str], ApplicationMetadata] = {}
         with self._lock:
-            # LRU order: later entries are more recent and win.
-            latest = {exe_key: metadata for (_, exe_key), metadata in self._cache.items()}
-
-        out: dict[str, ApplicationMetadata] = {}
-        for exe_path in exe_paths:
-            cached = latest.get(os.path.normcase(exe_path))
-            if cached is not None and cached.verification_status is not None:
-                out[exe_path] = cached
-        return out
+            for filesystem_key, exe_path in application_keys:
+                cached = self._cache.get((filesystem_key, os.path.normcase(exe_path)))
+                if cached is not None and cached.verification_status is not None:
+                    resolved[(filesystem_key, exe_path)] = cached
+        return resolved
 
     def close(self) -> None:
         """Stop accepting new verification work and drop anything not yet started.

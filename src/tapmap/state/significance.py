@@ -35,6 +35,7 @@ _KEPT_CACHE_ITEM_FIELDS = (
     "country_code",
     "asn",
     "asn_org",
+    "app_filesystem_key",
     "app_name",
     "app_creator",
     "app_verification_status",

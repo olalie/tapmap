@@ -324,7 +324,7 @@ def test_run_verification_failure_produces_terminal_unknown_and_logs(
 def test_resolved_for_returns_only_terminal_entries(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """resolved_for() omits pending/unseen exe paths and never triggers new work."""
+    """resolved_for() omits pending/unseen applications and never triggers new work."""
     block = threading.Event()
     backend = _FakeBackend(defer=True, block=block)
     _install_fake_backend(monkeypatch, backend)
@@ -332,7 +332,7 @@ def test_resolved_for_returns_only_terminal_entries(
 
     app_info.lookup("/apps/pending.exe")
 
-    result = app_info.resolved_for(["/apps/pending.exe", "/apps/never_seen.exe"])
+    result = app_info.resolved_for([(None, "/apps/pending.exe"), (None, "/apps/never_seen.exe")])
 
     assert result == {}
     assert backend.identity_calls == ["/apps/pending.exe"]  # resolved_for triggered nothing new
@@ -340,9 +340,9 @@ def test_resolved_for_returns_only_terminal_entries(
     block.set()
     app_info._executor.shutdown(wait=True)  # type: ignore[union-attr]
 
-    result = app_info.resolved_for(["/apps/pending.exe", "/apps/never_seen.exe"])
-    assert set(result) == {"/apps/pending.exe"}
-    assert result["/apps/pending.exe"].verification_status == VerificationStatus.VERIFIED
+    result = app_info.resolved_for([(None, "/apps/pending.exe"), (None, "/apps/never_seen.exe")])
+    assert set(result) == {(None, "/apps/pending.exe")}
+    assert result[(None, "/apps/pending.exe")].verification_status == VerificationStatus.VERIFIED
 
 
 def test_close_shuts_down_executor_without_blocking(
@@ -386,45 +386,47 @@ def test_lookup_caches_the_same_exe_path_separately_per_filesystem(
 ) -> None:
     """One exe path in two foreign filesystems and TapMap's own is resolved three times."""
     backend = _FakeBackend(defer=True)
-    backend.filesystem_keys = {101: "fs-a", 202: "fs-b"}
     _install_fake_backend(monkeypatch, backend)
     app_info = AppInfo(tmp_path)
 
     names = [
-        app_info.lookup("/usr/bin/curl", 101).name,
-        app_info.lookup("/usr/bin/curl", 202).name,
+        app_info.lookup("/usr/bin/curl", "fs-a").name,
+        app_info.lookup("/usr/bin/curl", "fs-b").name,
         app_info.lookup("/usr/bin/curl").name,
-        app_info.lookup("/usr/bin/curl", 101).name,
+        app_info.lookup("/usr/bin/curl", "fs-a").name,
     ]
     app_info._executor.shutdown(wait=True)  # type: ignore[union-attr]
 
     assert names == ["curl@fs-a", "curl@fs-b", "curl", "curl@fs-a"]
     assert len(backend.identity_calls) == 3
     assert set(backend.verification_filesystem_keys) == {None, "fs-a", "fs-b"}
-    assert app_info.lookup("/usr/bin/curl", 202).name == "curl@fs-b"
+    assert app_info.lookup("/usr/bin/curl", "fs-b").name == "curl@fs-b"
 
 
-def test_resolved_for_uses_the_most_recently_used_filesystem(
+def test_resolved_for_keeps_filesystems_separate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """An exe path resolved in several filesystems reports the most recently looked-up one."""
+    """resolved_for() returns each filesystem's own result, keyed by the caller's exe path."""
     backend = _FakeBackend(defer=False)
-    backend.filesystem_keys = {101: "fs-a", 202: "fs-b"}
     _install_fake_backend(monkeypatch, backend)
     app_info = AppInfo(tmp_path)
 
-    app_info.lookup("/usr/bin/curl", 101)
-    app_info.lookup("/usr/bin/curl", 202)
-    assert app_info.resolved_for(["/usr/bin/curl"])["/usr/bin/curl"].name == "curl@fs-b"
+    app_info.lookup("/usr/bin/curl", "fs-a")
+    app_info.lookup("/usr/bin/curl", "fs-b")
+    result = app_info.resolved_for(
+        [("fs-a", "/usr/bin/curl"), ("fs-b", "/usr/bin/curl"), (None, "/usr/bin/curl")]
+    )
 
-    app_info.lookup("/usr/bin/curl", 101)
-    assert app_info.resolved_for(["/usr/bin/curl"])["/usr/bin/curl"].name == "curl@fs-a"
+    assert {key: metadata.name for key, metadata in result.items()} == {
+        ("fs-a", "/usr/bin/curl"): "curl@fs-a",
+        ("fs-b", "/usr/bin/curl"): "curl@fs-b",
+    }
 
 
 def test_enrich_resolves_each_connection_in_its_process_filesystem(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """enrich() passes each connection's integer pid to the lookup and ignores other pid values."""
+    """enrich() resolves and records each connection's filesystem key from its integer pid."""
     backend = _FakeBackend(defer=False)
     backend.filesystem_keys = {101: "fs-a"}
     _install_fake_backend(monkeypatch, backend)
@@ -438,3 +440,14 @@ def test_enrich_resolves_each_connection_in_its_process_filesystem(
     app_info.enrich(conns)
 
     assert [conn["app_name"] for conn in conns] == ["curl@fs-a", "curl", "curl"]
+    assert [conn["app_filesystem_key"] for conn in conns] == ["fs-a", None, None]
+
+
+def test_filesystem_key_is_none_without_a_backend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without a backend, every process refers to TapMap's own filesystem."""
+    monkeypatch.setattr("platform.system", lambda: "FreeBSD")
+    app_info = AppInfo(tmp_path)
+
+    assert app_info.filesystem_key(101) is None

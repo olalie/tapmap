@@ -27,6 +27,20 @@ def test_save_and_reload_preserves_order_and_content(tmp_path: Path) -> None:
     assert loaded == events
 
 
+def test_save_omits_the_filesystem_key_without_modifying_events(tmp_path: Path) -> None:
+    """app_filesystem_key is never written, and the caller's events keep it."""
+    path = tmp_path / "significant_connections.json"
+    event = {"timestamp": "2026-08-01T00:00:00", "exe": "/usr/bin/curl", "app_filesystem_key": "fs"}
+
+    save_significant_connections(path, [event])
+
+    assert "app_filesystem_key" not in path.read_text(encoding="utf-8")
+    assert load_significant_connections(path) == [
+        {"timestamp": "2026-08-01T00:00:00", "exe": "/usr/bin/curl"}
+    ]
+    assert event["app_filesystem_key"] == "fs"
+
+
 def test_load_missing_file_returns_empty_list(tmp_path: Path) -> None:
     """A missing file returns an empty list rather than raising."""
     path = tmp_path / "does_not_exist.json"

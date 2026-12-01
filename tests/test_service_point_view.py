@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pytest
+
 from tapmap.state.connection_state import ConnectionState
-from tapmap.ui.formatting import country_flag, verification_status_glyph
+from tapmap.state.service_entries import UNKNOWN_APP_KEY
+from tapmap.ui.formatting import country_flag, elide_path_middle, verification_status_glyph
 from tapmap.ui.service_point_view import ServicePointViewBuilder
 
 _DEFAULT_EXE = "/opt/app/app.exe"
@@ -49,13 +52,14 @@ def _entry(
     As consumed by summary-building methods. exe is set whenever app_name
     is (absent otherwise, matching the unknown-application bucket).
     """
-    exe_key = app_name or "unknown"
+    application_key = (None, app_name or UNKNOWN_APP_KEY)
     entry: dict[str, Any] = {
         "ip": "8.8.8.8",
         "port": 443,
         "asn_org": "Google LLC",
         "applications": {
-            exe_key: {
+            application_key: {
+                "app_filesystem_key": None,
                 "app_name": app_name,
                 "app_verification_status": app_verification_status,
                 "exe": app_name,
@@ -76,6 +80,7 @@ def _app_entry(
 ) -> dict[str, Any]:
     """Return a cache entry with one fully-specified application record."""
     app: dict[str, Any] = {
+        "app_filesystem_key": None,
         "app_name": None,
         "app_creator": None,
         "app_verification_status": None,
@@ -88,7 +93,7 @@ def _app_entry(
         "ip": ip,
         "port": port,
         "asn_org": asn_org,
-        "applications": {exe: app},
+        "applications": {(app.get("app_filesystem_key"), exe): app},
     }
 
 
@@ -167,6 +172,28 @@ def test_pick_representative_app_groups_missing_names_as_unknown() -> None:
     assert verification_status is None
     assert len(app_entries) == 2
     assert count == 1
+
+
+@pytest.mark.parametrize("statuses", [("verified", "failed"), ("failed", "verified")])
+def test_pick_representative_app_takes_the_most_concerning_status_per_name(
+    statuses: tuple[str, str],
+) -> None:
+    """One name in two filesystems shows the most concerning status, whichever is seen first."""
+    entries = [
+        _app_entry(
+            exe="/usr/bin/curl",
+            app_filesystem_key=filesystem_key,
+            app_name="curl",
+            app_verification_status=status,
+        )
+        for filesystem_key, status in zip(("fs-a", "fs-b"), statuses, strict=True)
+    ]
+
+    name, verification_status, app_entries, count = (
+        ServicePointViewBuilder._pick_representative_app(entries)
+    )
+
+    assert (name, verification_status, len(app_entries), count) == ("curl", "failed", 2, 1)
 
 
 def test_pick_representative_app_returns_unknown_for_no_applications() -> None:
@@ -416,7 +443,9 @@ def test_format_process_blocks_elides_long_executable_path() -> None:
     )
     entry = {
         "applications": {
-            long_exe: {
+            (None, long_exe): {
+                "exe": long_exe,
+                "app_filesystem_key": None,
                 "app_name": "MicrosoftStartFeedProvider",
                 "processes": ["MicrosoftStartFeedProvider.exe"],
                 "proc_pids": {},
@@ -441,7 +470,9 @@ def test_format_org_block_shows_process_app_and_executable_fields() -> None:
         "port": 443,
         "proto": "tcp",
         "applications": {
-            "/opt/firefox/firefox.exe": {
+            (None, "/opt/firefox/firefox.exe"): {
+                "exe": "/opt/firefox/firefox.exe",
+                "app_filesystem_key": None,
                 "app_name": "Firefox",
                 "processes": ["firefox.exe"],
                 "proc_pids": {"firefox.exe": [1000]},
@@ -461,14 +492,28 @@ def test_format_org_block_shows_process_app_and_executable_fields() -> None:
 
 def test_display_exe_wraps_resolved_path_with_full_path_attribute() -> None:
     """A resolved executable is wrapped in an <exe full="..."> tag carrying the raw path."""
-    result = ServicePointViewBuilder()._display_exe(r"C:\opt\app.exe")
+    result = ServicePointViewBuilder._display_exe(
+        {"exe": r"C:\opt\app.exe", "app_filesystem_key": None}
+    )
 
     assert result == r'<exe full="C:\opt\app.exe">C:\opt\app.exe</exe>'
 
 
+@pytest.mark.parametrize("filesystem_key", ["2049:1234", "unavailable"])
+def test_display_exe_shows_plain_path_for_another_filesystem(filesystem_key: str) -> None:
+    """An executable in another or an unavailable filesystem keeps its path but gets no link."""
+    long_exe = "/var/lib/containers/app/rootfs/usr/local/lib/application/bin/application-server"
+    result = ServicePointViewBuilder._display_exe(
+        {"exe": long_exe, "app_filesystem_key": filesystem_key}
+    )
+
+    assert result == elide_path_middle(long_exe)
+    assert "<exe" not in result
+
+
 def test_display_exe_does_not_wrap_unknown_executable() -> None:
     """An unresolved executable shows plain 'Unknown', not wrapped in a tag."""
-    result = ServicePointViewBuilder()._display_exe(ServicePointViewBuilder._UNKNOWN_APP_KEY)
+    result = ServicePointViewBuilder._display_exe({"exe": None, "app_filesystem_key": None})
 
     assert result == "Unknown"
 
@@ -480,7 +525,9 @@ def test_format_org_block_shows_unknown_for_unresolved_executable() -> None:
         "port": 443,
         "proto": "tcp",
         "applications": {
-            ServicePointViewBuilder._UNKNOWN_APP_KEY: {
+            (None, UNKNOWN_APP_KEY): {
+                "exe": None,
+                "app_filesystem_key": None,
                 "app_name": None,
                 "processes": ["svchost.exe"],
                 "proc_pids": {},
@@ -492,7 +539,7 @@ def test_format_org_block_shows_unknown_for_unresolved_executable() -> None:
 
     assert "Executable:" in block
     assert "Unknown" in block
-    assert ServicePointViewBuilder._UNKNOWN_APP_KEY not in block
+    assert UNKNOWN_APP_KEY not in block
 
 
 def test_format_org_block_separates_multiple_process_blocks_with_one_blank_line() -> None:
@@ -502,8 +549,20 @@ def test_format_org_block_separates_multiple_process_blocks_with_one_blank_line(
         "port": 443,
         "proto": "tcp",
         "applications": {
-            "/opt/a.exe": {"app_name": "App A", "processes": ["a.exe"], "proc_pids": {}},
-            "/opt/b.exe": {"app_name": "App B", "processes": ["b.exe"], "proc_pids": {}},
+            (None, "/opt/a.exe"): {
+                "exe": "/opt/a.exe",
+                "app_filesystem_key": None,
+                "app_name": "App A",
+                "processes": ["a.exe"],
+                "proc_pids": {},
+            },
+            (None, "/opt/b.exe"): {
+                "exe": "/opt/b.exe",
+                "app_filesystem_key": None,
+                "app_name": "App B",
+                "processes": ["b.exe"],
+                "proc_pids": {},
+            },
         },
     }
 
@@ -520,7 +579,13 @@ def test_format_org_block_has_no_blank_line_between_connections() -> None:
             "port": 443,
             "proto": "tcp",
             "applications": {
-                "/opt/a.exe": {"app_name": "App A", "processes": ["a.exe"], "proc_pids": {}},
+                (None, "/opt/a.exe"): {
+                    "exe": "/opt/a.exe",
+                    "app_filesystem_key": None,
+                    "app_name": "App A",
+                    "processes": ["a.exe"],
+                    "proc_pids": {},
+                },
             },
         },
         {
@@ -528,7 +593,13 @@ def test_format_org_block_has_no_blank_line_between_connections() -> None:
             "port": 443,
             "proto": "tcp",
             "applications": {
-                "/opt/b.exe": {"app_name": "App B", "processes": ["b.exe"], "proc_pids": {}},
+                (None, "/opt/b.exe"): {
+                    "exe": "/opt/b.exe",
+                    "app_filesystem_key": None,
+                    "app_name": "App B",
+                    "processes": ["b.exe"],
+                    "proc_pids": {},
+                },
             },
         },
     ]
@@ -546,7 +617,9 @@ def test_format_process_blocks_aligns_values_in_same_column() -> None:
     """
     entry = {
         "applications": {
-            "/opt/firefox/firefox.exe": {
+            (None, "/opt/firefox/firefox.exe"): {
+                "exe": "/opt/firefox/firefox.exe",
+                "app_filesystem_key": None,
                 "app_name": "Firefox",
                 "processes": ["firefox.exe"],
                 "proc_pids": {"firefox.exe": [1000]},
@@ -559,6 +632,73 @@ def test_format_process_blocks_aligns_values_in_same_column() -> None:
 
     assert process_line.index("firefox.exe") == app_line.index("Firefox")
     assert app_line.index("Firefox") == exe_visible.index("/opt/firefox/firefox.exe")
+
+
+def _same_path_entry(statuses: dict[str | None, str]) -> dict[str, Any]:
+    """Return one service entry with /usr/bin/curl in each given filesystem and status."""
+    applications = {
+        (filesystem_key, "/usr/bin/curl"): {
+            "exe": "/usr/bin/curl",
+            "app_filesystem_key": filesystem_key,
+            "app_name": "curl",
+            "app_creator": "Debian",
+            "app_verification_status": status,
+            "app_signature_state": None,
+            "app_signature_state_details": None,
+            "processes": ["curl"],
+            "proc_pids": {"curl": [pid]},
+        }
+        for pid, (filesystem_key, status) in enumerate(statuses.items(), start=101)
+    }
+    return {
+        "ip": "8.8.8.8",
+        "port": 443,
+        "proto": "tcp",
+        "asn_org": "Google LLC",
+        "applications": applications,
+    }
+
+
+def test_format_process_blocks_keeps_the_same_path_in_different_filesystems_separate() -> None:
+    """Each filesystem gets its own block and PIDs; only TapMap's own path is revealable."""
+    entry = _same_path_entry({"fs-b": "failed", None: "verified"})
+
+    lines = ServicePointViewBuilder()._format_process_blocks(entry)
+
+    assert lines == [
+        "        Process:     curl (pid 102)",
+        "        App:         curl",
+        '        Executable:  <exe full="/usr/bin/curl">/usr/bin/curl</exe>',
+        "",
+        "        Process:     curl (pid 101)",
+        "        App:         curl",
+        "        Executable:  /usr/bin/curl",
+    ]
+
+
+def test_build_app_click_details_keeps_differing_applications_with_the_same_path() -> None:
+    """The same path in two filesystems shows one line per distinct displayed result."""
+    details = ServicePointViewBuilder()._build_app_click_details(
+        place="Somewhere",
+        country_code=None,
+        entries=[_same_path_entry({"fs-a": "verified", "fs-b": "failed"})],
+    )
+
+    app_lines = [line for line in details.split("\n") if "curl" in line]
+    assert len(app_lines) == 2
+    assert verification_status_glyph("failed") in app_lines[0]
+    assert verification_status_glyph("verified") in app_lines[1]
+
+
+def test_build_app_click_details_groups_identical_applications_with_the_same_path() -> None:
+    """The same path in two filesystems with identical displayed fields is shown once."""
+    details = ServicePointViewBuilder()._build_app_click_details(
+        place="Somewhere",
+        country_code=None,
+        entries=[_same_path_entry({"fs-a": "verified", "fs-b": "verified"})],
+    )
+
+    assert len([line for line in details.split("\n") if "curl" in line]) == 1
 
 
 # --- _build_app_click_details: Non-Technical click-details panel ---
@@ -863,7 +1003,9 @@ def test_build_app_click_details_never_shows_process_pid_ip_or_port() -> None:
             "port": 443,
             "asn_org": "Google LLC",
             "applications": {
-                "/opt/app.exe": {
+                (None, "/opt/app.exe"): {
+                    "exe": "/opt/app.exe",
+                    "app_filesystem_key": None,
                     "app_name": "App A",
                     "app_creator": "Vendor",
                     "app_verification_status": "verified",

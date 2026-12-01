@@ -176,6 +176,12 @@ def test_build_payload_excludes_exe() -> None:
     assert "hostname" not in payload
 
 
+def test_build_payload_excludes_filesystem_key() -> None:
+    """The internal filesystem key is never published."""
+    payload = _build_payload(_event(app_filesystem_key="2049:1234"))
+    assert "app_filesystem_key" not in payload
+
+
 def test_build_payload_preserves_every_other_field_unchanged() -> None:
     event = _event()
     payload = _build_payload(event)

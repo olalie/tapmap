@@ -13,6 +13,7 @@
 - Reduced Docker image size by excluding release installers from the build context.
 - Fixed incorrect Linux verification failures caused by package integrity check timeouts.
 - Fixed incorrect Linux application identification and verification when observed processes use a different filesystem from TapMap.
+- Fixed Significant Connections from a previous session receiving verification results from the current session. Verification that had not completed when TapMap stopped is now shown as Unknown.
 
 ### Documentation
 - Added instructions for persistent environment variables on Windows and Linux, covering both manual launch and automatic startup.

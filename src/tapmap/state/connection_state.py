@@ -90,24 +90,27 @@ class ConnectionState:
         self._prune_cache(cache, now)
         return cache
 
-    def pending_exe_paths(self) -> set[str]:
-        """Return exe paths in the cache whose deferred AppInfo data is still missing.
+    def pending_application_keys(self) -> set[service_entries.ApplicationKey]:
+        """Return the application keys of cached applications awaiting verification.
 
         Scans the accumulated cache, not the current snapshot, so retained
         applications whose connection has vanished are still included.
         Excludes the synthetic unknown-application bucket and applications
         already resolved.
         """
-        return service_entries.pending_exe_paths(self._cache)
+        return service_entries.pending_application_keys(self._cache)
 
-    def refresh_resolved_applications(self, resolved: dict[str, dict[str, Any]]) -> None:
-        """Backfill newly-completed AppInfo fields into matching application records.
+    def refresh_resolved_applications(
+        self, resolved: dict[service_entries.ApplicationKey, dict[str, Any]]
+    ) -> None:
+        """Backfill newly-completed AppInfo fields into matching pending application records.
 
-        resolved maps exe path to a plain dict of app_creator,
+        resolved maps application keys to plain dicts of app_creator,
         app_verification_status, app_signature_state, and
-        app_signature_state_details values. Only fills fields still None, so
-        calling this every poll tick is safe even when nothing changed.
-        Mutates the cache in place.
+        app_signature_state_details values. Only updates records whose
+        app_verification_status is still None, and only fills fields still
+        None, so calling this every poll tick is safe even when nothing
+        changed. Mutates the cache in place.
         """
         service_entries.refresh_resolved_applications(self._cache, resolved)
 

@@ -10,6 +10,7 @@ from typing import Any
 
 from dash import html
 
+from ..state.service_entries import application_sort_key
 from .formatting import (
     PENDING_VERIFICATION_STATUS,
     display_verification_status,
@@ -118,12 +119,9 @@ def _build_technical_rows(cache: dict[str, Any]) -> list[Any]:
         port_text = str(port) if isinstance(port, int) and port > 0 else "-"
         service = safe_str(entry.get("service")) or "Unknown"
 
-        for _exe_key, app in sorted(
-            apps.items(), key=lambda kv: (safe_str(kv[1].get("app_name")).lower(), kv[0])
+        for app in sorted(
+            (app for app in apps.values() if isinstance(app, dict)), key=application_sort_key
         ):
-            if not isinstance(app, dict):
-                continue
-
             processes = _unique_processes(app)
             pids = _unique_pids(app)
 

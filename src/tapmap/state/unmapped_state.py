@@ -76,12 +76,14 @@ class UnmappedState:
         self._prune_cache(cache, now)
         return cache
 
-    def pending_exe_paths(self) -> set[str]:
-        """Return exe paths in the cache whose deferred AppInfo data is still missing."""
-        return service_entries.pending_exe_paths(self._cache)
+    def pending_application_keys(self) -> set[service_entries.ApplicationKey]:
+        """Return the application keys of cached applications awaiting verification."""
+        return service_entries.pending_application_keys(self._cache)
 
-    def refresh_resolved_applications(self, resolved: dict[str, dict[str, Any]]) -> None:
-        """Backfill newly-completed AppInfo fields into matching application records."""
+    def refresh_resolved_applications(
+        self, resolved: dict[service_entries.ApplicationKey, dict[str, Any]]
+    ) -> None:
+        """Backfill newly-completed AppInfo fields into matching pending application records."""
         service_entries.refresh_resolved_applications(self._cache, resolved)
 
     def _prune_cache(

@@ -26,7 +26,10 @@ from tapmap.lifecycle import start_poller_thread
 from tapmap.model.appinfo import ApplicationMetadata, VerificationStatus
 from tapmap.mqtt_config import MqttConfig, mqtt_config_path, save_mqtt_config
 from tapmap.runtime import RuntimeContext
-from tapmap.significant_connections_persistence import load_significant_connections
+from tapmap.significant_connections_persistence import (
+    load_significant_connections,
+    save_significant_connections,
+)
 from tapmap.state.connection_state import ConnectionState
 from tapmap.state.insights_state import CURRENT_SCHEMA_VERSION, InsightsState
 from tapmap.state.poll import ACTION_ZOOM_CONNECTIONS
@@ -170,7 +173,7 @@ def test_refresh_pending_app_verifications_updates_all_three_states() -> None:
     app.significant_connections.add(_pending_significant_event())
 
     app.model.appinfo.resolved_for.return_value = {
-        "/opt/app.exe": ApplicationMetadata(
+        (None, "/opt/app.exe"): ApplicationMetadata(
             name="Firefox",
             creator="Mozilla Corporation",
             verification_status=VerificationStatus.VERIFIED,
@@ -181,8 +184,10 @@ def test_refresh_pending_app_verifications_updates_all_three_states() -> None:
 
     app._refresh_pending_app_verifications()
 
-    mapped_app = app.connection_state.cache["8.8.8.8|443"]["applications"]["/opt/app.exe"]
-    unmapped_app = app.unmapped_state.cache["203.0.113.7|8443"]["applications"]["/opt/app.exe"]
+    mapped_app = app.connection_state.cache["8.8.8.8|443"]["applications"][(None, "/opt/app.exe")]
+    unmapped_app = app.unmapped_state.cache["203.0.113.7|8443"]["applications"][
+        (None, "/opt/app.exe")
+    ]
     significant_event = app.significant_connections.items[0]
 
     assert mapped_app["app_verification_status"] == "verified"
@@ -201,7 +206,7 @@ def test_refresh_pending_app_verifications_queries_significant_connections_only_
     app.significant_connections.add(_pending_significant_event(exe="/opt/gone.exe"))
 
     app.model.appinfo.resolved_for.return_value = {
-        "/opt/gone.exe": ApplicationMetadata(
+        (None, "/opt/gone.exe"): ApplicationMetadata(
             name="Firefox",
             creator="Mozilla Corporation",
             verification_status=VerificationStatus.FAILED,
@@ -212,7 +217,7 @@ def test_refresh_pending_app_verifications_queries_significant_connections_only_
 
     app._refresh_pending_app_verifications()
 
-    app.model.appinfo.resolved_for.assert_called_once_with({"/opt/gone.exe"})
+    app.model.appinfo.resolved_for.assert_called_once_with({(None, "/opt/gone.exe")})
     assert app.significant_connections.items[0]["app_verification_status"] == "failed"
 
 
@@ -231,7 +236,7 @@ def test_refresh_pending_app_verifications_persists_the_corrected_significant_ev
             signature_state="SignedAndTrusted",
             signature_state_details=None,
         )
-        app.model.appinfo.resolved_for = lambda _paths: {"/opt/app.exe": resolved_metadata}
+        app.model.appinfo.resolved_for = lambda _keys: {(None, "/opt/app.exe"): resolved_metadata}
 
         app._refresh_pending_app_verifications()
         app._save_history()
@@ -241,6 +246,94 @@ def test_refresh_pending_app_verifications_persists_the_corrected_significant_ev
         assert persisted[0]["app_verification_status"] == "verified"
         assert persisted[0]["app_creator"] == "Mozilla Corporation"
         assert persisted[0]["reasons"] == ["new_app"]
+    finally:
+        app.close()
+
+
+def test_refresh_pending_app_verifications_keeps_filesystems_separate() -> None:
+    """The same exe path in two filesystems receives only its own filesystem's result."""
+    app = _bare_app()
+    app.connection_state.merge(
+        [
+            _mapped_candidate(exe="/usr/bin/curl", app_filesystem_key="fs-a", app_name="curl"),
+            _mapped_candidate(exe="/usr/bin/curl", app_filesystem_key="fs-b", app_name="curl"),
+        ]
+    )
+    app.significant_connections.add(
+        _pending_significant_event(exe="/usr/bin/curl", app_filesystem_key="fs-a")
+    )
+    app.significant_connections.add(
+        _pending_significant_event(exe="/usr/bin/curl", app_filesystem_key="fs-b")
+    )
+
+    def _metadata(status: VerificationStatus) -> ApplicationMetadata:
+        """Return application metadata with the supplied verification status."""
+        return ApplicationMetadata(
+            name="curl",
+            creator="Debian",
+            verification_status=status,
+            signature_state=None,
+            signature_state_details=None,
+        )
+
+    app.model.appinfo.resolved_for.return_value = {
+        ("fs-a", "/usr/bin/curl"): _metadata(VerificationStatus.VERIFIED)
+    }
+    app._refresh_pending_app_verifications()
+
+    app.model.appinfo.resolved_for.assert_called_once_with(
+        {("fs-a", "/usr/bin/curl"), ("fs-b", "/usr/bin/curl")}
+    )
+    applications = app.connection_state.cache["8.8.8.8|443"]["applications"]
+    events = app.significant_connections.items
+    assert applications[("fs-a", "/usr/bin/curl")]["app_verification_status"] == "verified"
+    assert applications[("fs-b", "/usr/bin/curl")]["app_verification_status"] is None
+    assert [event["app_verification_status"] for event in events] == ["verified", None]
+
+    app.model.appinfo.resolved_for.return_value = {
+        ("fs-b", "/usr/bin/curl"): _metadata(VerificationStatus.FAILED)
+    }
+    app._refresh_pending_app_verifications()
+
+    assert applications[("fs-a", "/usr/bin/curl")]["app_verification_status"] == "verified"
+    assert applications[("fs-b", "/usr/bin/curl")]["app_verification_status"] == "failed"
+    assert [event["app_verification_status"] for event in events] == ["verified", "failed"]
+
+
+def test_previous_session_pending_verification_is_unknown_and_never_backfilled(
+    tmp_path: Path,
+) -> None:
+    """Verification left pending by a previous session loads as Unknown and stays unchanged."""
+    save_significant_connections(
+        tmp_path / "significant_connections.json", [_pending_significant_event()]
+    )
+
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        event = app.significant_connections.items[0]
+        assert event["app_verification_status"] == "unknown"
+        assert event["app_creator"] == "Unknown"
+        assert event["app_signature_state"] is None
+
+        resolved_for = MagicMock(
+            return_value={
+                (None, "/opt/app.exe"): ApplicationMetadata(
+                    name="Firefox",
+                    creator="Mozilla Corporation",
+                    verification_status=VerificationStatus.VERIFIED,
+                    signature_state="SignedAndTrusted",
+                    signature_state_details="Current session",
+                )
+            }
+        )
+        app.model.appinfo.resolved_for = resolved_for
+        app._refresh_pending_app_verifications()
+
+        resolved_for.assert_not_called()
+        assert event["app_verification_status"] == "unknown"
+        assert event["app_creator"] == "Unknown"
+        assert event["app_signature_state"] is None
+        assert event["app_signature_state_details"] is None
     finally:
         app.close()
 

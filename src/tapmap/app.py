@@ -649,9 +649,9 @@ class TapMap:
     def _refresh_pending_app_verifications(self) -> None:
         """Backfill completed AppInfo verification results without starting new AppInfo work."""
         pending = (
-            self.connection_state.pending_exe_paths()
-            | self.unmapped_state.pending_exe_paths()
-            | self.significant_connections.pending_exe_paths()
+            self.connection_state.pending_application_keys()
+            | self.unmapped_state.pending_application_keys()
+            | self.significant_connections.pending_application_keys()
         )
         if not pending:
             return
@@ -661,7 +661,7 @@ class TapMap:
             return
 
         fields = {
-            exe: {
+            application_key: {
                 "app_creator": metadata.creator,
                 "app_verification_status": (
                     metadata.verification_status.value
@@ -671,7 +671,7 @@ class TapMap:
                 "app_signature_state": metadata.signature_state,
                 "app_signature_state_details": metadata.signature_state_details,
             }
-            for exe, metadata in resolved.items()
+            for application_key, metadata in resolved.items()
         }
         self.connection_state.refresh_resolved_applications(fields)
         self.unmapped_state.refresh_resolved_applications(fields)
@@ -2034,7 +2034,9 @@ class TapMap:
                 self.significant_connections_path, exc
             )
             significant_connections_items = []
-        self.significant_connections = SignificantConnections(significant_connections_items)
+        self.significant_connections = SignificantConnections.from_previous_session(
+            significant_connections_items
+        )
 
     def _preserve_unloadable_history(self, path: Path, reason: ValueError | OSError) -> bool:
         """Back up a corrupt history file and log why it was not loaded.

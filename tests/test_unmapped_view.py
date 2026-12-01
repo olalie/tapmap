@@ -6,6 +6,7 @@ from typing import Any
 
 from dash import html
 
+from tapmap.state.service_entries import UNKNOWN_APP_KEY, ApplicationKey
 from tapmap.state.unmapped_state import UnmappedState
 from tapmap.ui.unmapped_view import render_unmapped
 
@@ -15,7 +16,7 @@ def _entry(
     ip: str = "203.0.113.7",
     port: int = 8443,
     service: str = "https",
-    applications: dict[str, Any] | None = None,
+    applications: dict[ApplicationKey, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return a minimal UnmappedState-shaped cache entry."""
     return {
@@ -33,11 +34,13 @@ def _app(
     app_creator: str | None = None,
     app_verification_status: str | None = None,
     exe: str | None = "/opt/app.exe",
+    filesystem_key: str | None = None,
     processes: list[str] | None = None,
     proc_pids: dict[str, list[int]] | None = None,
 ) -> dict[str, Any]:
     """Return a minimal application record for one entry's applications dict."""
     return {
+        "app_filesystem_key": filesystem_key,
         "app_name": app_name,
         "app_creator": app_creator,
         "app_verification_status": app_verification_status,
@@ -47,6 +50,11 @@ def _app(
         "processes": processes if processes is not None else [],
         "proc_pids": proc_pids if proc_pids is not None else {},
     }
+
+
+def _applications(*apps: dict[str, Any]) -> dict[ApplicationKey, dict[str, Any]]:
+    """Return application records keyed by their application keys, as UnmappedState stores them."""
+    return {(app["app_filesystem_key"], app["exe"] or UNKNOWN_APP_KEY): app for app in apps}
 
 
 def _table_rows(component: html.Table) -> list[html.Tr]:
@@ -76,7 +84,11 @@ def test_render_unmapped_empty_cache_shows_placeholder() -> None:
 
 def test_technical_table_has_no_count_column() -> None:
     """The technical table's headers do not include Count."""
-    cache = {"203.0.113.7|8443": _entry(applications={"/opt/app.exe": _app(app_name="Firefox")})}
+    cache = {
+        "203.0.113.7|8443": _entry(
+            applications=_applications(_app(exe="/opt/app.exe", app_name="Firefox"))
+        )
+    }
 
     result = render_unmapped(cache, technical_details_enabled=True)
     table = result[1]
@@ -94,13 +106,14 @@ def test_technical_row_shows_service_identity_and_joined_pids() -> None:
             ip="203.0.113.7",
             port=8443,
             service="https",
-            applications={
-                "/opt/firefox.exe": _app(
+            applications=_applications(
+                _app(
+                    exe="/opt/firefox.exe",
                     app_name="Firefox",
                     processes=["firefox.exe"],
                     proc_pids={"firefox.exe": [4821, 5190]},
                 )
-            },
+            ),
         )
     }
 
@@ -115,10 +128,10 @@ def test_technical_view_gives_each_application_at_a_service_its_own_row() -> Non
     """Two different applications sharing (ip, port) each get their own technical row."""
     cache = {
         "203.0.113.7|8443": _entry(
-            applications={
-                "/opt/firefox.exe": _app(app_name="Firefox"),
-                "/tmp/malware.exe": _app(app_name="Malware"),
-            }
+            applications=_applications(
+                _app(exe="/opt/firefox.exe", app_name="Firefox"),
+                _app(exe="/tmp/malware.exe", app_name="Malware"),
+            )
         )
     }
 
@@ -128,14 +141,40 @@ def test_technical_view_gives_each_application_at_a_service_its_own_row() -> Non
     assert len(rows) == 2
 
 
+def test_technical_view_gives_the_same_path_in_each_filesystem_its_own_row() -> None:
+    """The same exe path and name in TapMap's own and another filesystem get separate rows."""
+    applications = _applications(
+        *(
+            _app(
+                app_name="curl",
+                exe="/usr/bin/curl",
+                filesystem_key=filesystem_key,
+                processes=["curl"],
+                proc_pids={"curl": [pid]},
+            )
+            for filesystem_key, pid in ((None, 101), ("fs-b", 202))
+        )
+    )
+    cache = {"203.0.113.7|8443": _entry(applications=applications)}
+
+    result = render_unmapped(cache, technical_details_enabled=True)
+    rows = _table_rows(result[1])
+
+    assert [_cell_text(row.children[4]) for row in rows] == ["101", "202"]
+
+
 def test_technical_view_shows_multiple_services() -> None:
     """Each distinct service entry contributes its own row(s)."""
     cache = {
         "203.0.113.7|8443": _entry(
-            ip="203.0.113.7", port=8443, applications={"/a.exe": _app(app_name="App A")}
+            ip="203.0.113.7",
+            port=8443,
+            applications=_applications(_app(exe="/a.exe", app_name="App A")),
         ),
         "198.51.100.4|443": _entry(
-            ip="198.51.100.4", port=443, applications={"/b.exe": _app(app_name="App B")}
+            ip="198.51.100.4",
+            port=443,
+            applications=_applications(_app(exe="/b.exe", app_name="App B")),
         ),
     }
 
@@ -149,14 +188,14 @@ def test_technical_view_shows_unknown_bucket_process_without_app_name() -> None:
     """An application with no resolvable exe still shows its process name in the technical view."""
     cache = {
         "203.0.113.7|8443": _entry(
-            applications={
-                "__unknown_application__": _app(
+            applications=_applications(
+                _app(
                     app_name=None,
                     exe=None,
                     processes=["svchost.exe"],
                     proc_pids={"svchost.exe": [100]},
                 )
-            }
+            )
         )
     }
 
@@ -173,7 +212,11 @@ def test_technical_view_shows_unknown_bucket_process_without_app_name() -> None:
 
 def test_general_table_has_expected_columns() -> None:
     """The application-oriented table has the Application/Creator/Verification/Services headers."""
-    cache = {"203.0.113.7|8443": _entry(applications={"/a.exe": _app(app_name="Firefox")})}
+    cache = {
+        "203.0.113.7|8443": _entry(
+            applications=_applications(_app(exe="/a.exe", app_name="Firefox"))
+        )
+    }
 
     result = render_unmapped(cache, technical_details_enabled=False)
     table = result[1]
@@ -189,24 +232,26 @@ def test_general_view_services_counts_distinct_ip_port_entries() -> None:
         "203.0.113.7|8443": _entry(
             ip="203.0.113.7",
             port=8443,
-            applications={
-                "/firefox.exe": _app(
+            applications=_applications(
+                _app(
+                    exe="/firefox.exe",
                     app_name="Firefox",
                     app_creator="Mozilla",
                     app_verification_status="verified",
                 )
-            },
+            ),
         ),
         "198.51.100.4|443": _entry(
             ip="198.51.100.4",
             port=443,
-            applications={
-                "/firefox.exe": _app(
+            applications=_applications(
+                _app(
+                    exe="/firefox.exe",
                     app_name="Firefox",
                     app_creator="Mozilla",
                     app_verification_status="verified",
                 )
-            },
+            ),
         ),
     }
 
@@ -225,18 +270,20 @@ def test_general_view_groups_different_exe_paths_sharing_app_name_into_one_row()
         "1.1.1.1|443": _entry(
             ip="1.1.1.1",
             port=443,
-            applications={
-                "/OneDrive.exe": _app(app_name="Microsoft OneDrive", app_creator="Microsoft"),
-            },
+            applications=_applications(
+                _app(exe="/OneDrive.exe", app_name="Microsoft OneDrive", app_creator="Microsoft"),
+            ),
         ),
         "2.2.2.2|443": _entry(
             ip="2.2.2.2",
             port=443,
-            applications={
-                "/FileSyncHelper.exe": _app(
-                    app_name="Microsoft OneDrive", app_creator="Microsoft"
+            applications=_applications(
+                _app(
+                    exe="/FileSyncHelper.exe",
+                    app_name="Microsoft OneDrive",
+                    app_creator="Microsoft",
                 ),
-            },
+            ),
         ),
     }
 
@@ -253,16 +300,16 @@ def test_general_view_shows_failed_verification_over_verified() -> None:
         "1.1.1.1|443": _entry(
             ip="1.1.1.1",
             port=443,
-            applications={
-                "/a.exe": _app(app_name="Widget", app_verification_status="verified"),
-            },
+            applications=_applications(
+                _app(exe="/a.exe", app_name="Widget", app_verification_status="verified"),
+            ),
         ),
         "2.2.2.2|443": _entry(
             ip="2.2.2.2",
             port=443,
-            applications={
-                "/b.exe": _app(app_name="Widget", app_verification_status="failed"),
-            },
+            applications=_applications(
+                _app(exe="/b.exe", app_name="Widget", app_verification_status="failed"),
+            ),
         ),
     }
 
@@ -277,9 +324,9 @@ def test_general_view_shows_unknown_for_missing_app_name() -> None:
     """Applications with no resolvable app_name are grouped under 'Unknown', not dropped."""
     cache = {
         "203.0.113.7|8443": _entry(
-            applications={
-                "__unknown_application__": _app(app_name=None, exe=None),
-            }
+            applications=_applications(
+                _app(app_name=None, exe=None),
+            )
         )
     }
 
@@ -294,11 +341,14 @@ def test_general_view_pending_application_shows_retrieving_creator() -> None:
     """An application still awaiting verification shows 'Retrieving...' as its creator."""
     cache = {
         "203.0.113.7|8443": _entry(
-            applications={
-                "/opt/app.exe": _app(
-                    app_name="New App", app_creator=None, app_verification_status=None
+            applications=_applications(
+                _app(
+                    exe="/opt/app.exe",
+                    app_name="New App",
+                    app_creator=None,
+                    app_verification_status=None,
                 ),
-            }
+            )
         )
     }
 

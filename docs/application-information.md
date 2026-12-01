@@ -41,6 +41,8 @@ Instead, it uses information available from the operating system to verify the a
 
 A failed verification does not necessarily mean that an application is malicious, and an unknown status does not mean that it is unsafe.
 
+In Significant Connections, verification that has not completed when TapMap stops is shown as Unknown after restart.
+
 How applications are identified and verified differs between operating systems. The following sections describe how the application name, creator, and verification status are determined on Windows, macOS, and Linux, including the fallback mechanisms used when the preferred information is unavailable.
 
 ## Technical details
@@ -53,7 +55,7 @@ Enable **Technical details** from the **NETWORK** menu or press **T** to display
 
 Process names, PIDs, and executable paths are shown when process information is available.
 
-In desktop installations, executable paths are clickable and open the file location with the executable selected. In Docker, executable paths are shown as plain text.
+In desktop installations, executable paths in TapMap's own filesystem are clickable and open the file location with the executable selected. Paths in other or unavailable filesystems are shown as plain text. In Docker, all executable paths are shown as plain text.
 
 ## Windows
 

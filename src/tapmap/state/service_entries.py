@@ -1,7 +1,7 @@
 """Shared per-service entry identity and application/process bookkeeping.
 
 Used by both ConnectionState (mapped) and UnmappedState (unmapped). Every
-function here operates purely on the {exe_or_UNKNOWN_APP_KEY: {app_*, exe,
+function here operates purely on the {ApplicationKey: {app_*, exe,
 processes, proc_pids}} "applications" sub-dict convention, with no
 dependency on which kind of service entry it is attached to.
 """
@@ -12,15 +12,19 @@ from typing import Any
 
 UNKNOWN_APP_KEY = "__unknown_application__"
 
+# (filesystem key, exe path); (None, UNKNOWN_APP_KEY) when no exe path is known.
+ApplicationKey = tuple[str | None, str]
+
 
 def service_key(ip: str, port: int) -> str:
     """Return the identity key for a service entry."""
     return f"{ip}|{port}"
 
 
-def new_application(exe: str | None) -> dict[str, Any]:
-    """Return a new, empty application record for one executable path."""
+def new_application(exe: str | None, filesystem_key: str | None) -> dict[str, Any]:
+    """Return a new, empty application record for one executable path in one filesystem."""
     return {
+        "app_filesystem_key": filesystem_key,
         "app_name": None,
         "app_creator": None,
         "app_verification_status": None,
@@ -30,6 +34,18 @@ def new_application(exe: str | None) -> dict[str, Any]:
         "processes": [],
         "proc_pids": {},
     }
+
+
+def application_sort_key(app: dict[str, Any]) -> tuple[str, str, str]:
+    """Return a display sort key ordered by application name, executable path and filesystem."""
+    name = app.get("app_name")
+    exe = app.get("exe")
+    filesystem_key = app.get("app_filesystem_key")
+    return (
+        name.lower() if isinstance(name, str) else "",
+        exe if isinstance(exe, str) and exe else UNKNOWN_APP_KEY,
+        filesystem_key if isinstance(filesystem_key, str) else "",
+    )
 
 
 def merge_missing_attrs(
@@ -52,19 +68,22 @@ def merge_application(
     process_name: str,
     pid: int | None,
 ) -> None:
-    """Merge one candidate's application metadata into its exe-keyed bucket.
+    """Merge one candidate's application metadata into its bucket.
 
-    Candidates with no resolvable exe path share UNKNOWN_APP_KEY, since
-    no reliable identity exists to key them individually.
+    Buckets are keyed by (app_filesystem_key, exe), so the same exe path in
+    different filesystems stays separate. Candidates with no resolvable exe
+    path share (None, UNKNOWN_APP_KEY), since no reliable identity exists to
+    key them individually.
     """
     applications = entry.get("applications")
-    apps: dict[str, Any] = applications if isinstance(applications, dict) else {}
+    apps: dict[ApplicationKey, Any] = applications if isinstance(applications, dict) else {}
     entry["applications"] = apps
 
-    app_key = exe or UNKNOWN_APP_KEY
+    filesystem_key = candidate.get("app_filesystem_key") if exe else None
+    app_key: ApplicationKey = (filesystem_key, exe) if exe else (None, UNKNOWN_APP_KEY)
     app = apps.get(app_key)
     if not isinstance(app, dict):
-        app = new_application(exe)
+        app = new_application(exe, filesystem_key)
         apps[app_key] = app
 
     merge_missing_attrs(
@@ -105,15 +124,15 @@ def merge_process(record: dict[str, Any], *, process_name: str, pid: int | None)
     proc_pids_map[process_name] = sorted(pid_set)
 
 
-def pending_exe_paths(cache: dict[str, Any]) -> set[str]:
-    """Return exe paths in cache whose deferred AppInfo data is still missing.
+def pending_application_keys(cache: dict[str, Any]) -> set[ApplicationKey]:
+    """Return the application keys of cached applications awaiting verification.
 
     Scans the accumulated cache, not the current snapshot, so retained
     applications whose connection has vanished are still included.
     Excludes the synthetic unknown-application bucket and applications
     already resolved.
     """
-    pending: set[str] = set()
+    pending: set[ApplicationKey] = set()
     for entry in cache.values():
         if not isinstance(entry, dict):
             continue
@@ -127,20 +146,21 @@ def pending_exe_paths(cache: dict[str, Any]) -> set[str]:
             if not isinstance(exe, str) or not exe:
                 continue
             if app.get("app_verification_status") is None:
-                pending.add(exe)
+                pending.add((app.get("app_filesystem_key"), exe))
     return pending
 
 
 def refresh_resolved_applications(
-    cache: dict[str, Any], resolved: dict[str, dict[str, Any]]
+    cache: dict[str, Any], resolved: dict[ApplicationKey, dict[str, Any]]
 ) -> None:
-    """Backfill newly-completed AppInfo fields into matching application records.
+    """Backfill newly-completed AppInfo fields into matching pending application records.
 
-    resolved maps exe path to a plain dict of app_creator,
+    resolved maps application keys to plain dicts of app_creator,
     app_verification_status, app_signature_state, and
-    app_signature_state_details values. Only fills fields still None, so
-    calling this every poll tick is safe even when nothing changed.
-    Mutates cache in place.
+    app_signature_state_details values. Only updates records whose
+    app_verification_status is still None, and only fills fields still
+    None, so calling this every poll tick is safe even when nothing
+    changed. Mutates cache in place.
     """
     if not resolved:
         return
@@ -154,9 +174,9 @@ def refresh_resolved_applications(
             if not isinstance(app, dict):
                 continue
             exe = app.get("exe")
-            if not isinstance(exe, str):
+            if not isinstance(exe, str) or app.get("app_verification_status") is not None:
                 continue
-            update = resolved.get(exe)
+            update = resolved.get((app.get("app_filesystem_key"), exe))
             if update is None:
                 continue
             merge_missing_attrs(
