@@ -325,7 +325,9 @@ The color indicates the result of code-signature verification. It does not indic
 
 On Linux, TapMap uses `psutil` to identify the process and executable behind a network connection. It then uses information from the Debian/Ubuntu package system to determine the application name, creator, and verification status.
 
-Application identification and verification are limited in Docker. See [Docker](docker.md#application-information).
+TapMap uses the package database (`/var/lib/dpkg`) of the filesystem the process runs in, when accessible. Application identification and verification depend on the available process information, package metadata, and executable files.
+
+For Docker, see [Docker](docker.md#application-information).
 
 Linux does not provide the same application verification model as Windows or macOS. The Debian/Ubuntu package system does not provide per-executable code-signing information comparable to Windows or macOS. The verification status is therefore based on the checksum recorded by the installed package, as described below.
 
@@ -338,17 +340,17 @@ TapMap starts with the executable path reported by `psutil` and tries to identif
                 │
         executable path
                 │
-        os.path.realpath()
+            real path
                 │
                 ▼
-        dpkg -S <path>
+       package file lists
                 │
           package found?
            │          │
           no         yes
            │          │
            ▼          ▼
-   executable name   dpkg -L <package>
+   executable name   package file list
          NAME                │
                              ▼
                       .desktop file(s)
@@ -375,19 +377,18 @@ TapMap uses package metadata to identify the creator when the executable belongs
 ```text
         executable path
                │
-       os.path.realpath()
+           real path
                │
                ▼
-       dpkg -S <path>
+      package file lists
                │
          package found?
           │          │
          no         yes
           │          │
           ▼          ▼
-       Unknown    dpkg-query -W
-       CREATOR    -f=${Maintainer}
-                       │
+       Unknown    package status
+       CREATOR         │
                        ▼
                    Maintainer
                        │
@@ -412,19 +413,20 @@ Installed Debian/Ubuntu packages can provide recorded MD5 checksums for their fi
 ```text
         executable path
                │
-       os.path.realpath()
+           real path
                │
                ▼
-       dpkg -S <path>
+      package file lists
                │
     package owns executable?
           │          │
-         no         yes
+     no or not      yes
+     determined      │
           │          │
           ▼          ▼
-         🟡     checksum recorded
-                for the executable
-                 by the package?
+         🟡     package installed and
+                checksum recorded
+                for the executable?
                   │          │
                  no         yes
                   │          │
@@ -453,9 +455,11 @@ Installed Debian/Ubuntu packages can provide recorded MD5 checksums for their fi
   </tr>
   <tr>
     <td>🟡</td>
-    <td>TapMap cannot compare the executable with a recorded checksum. The executable does not belong to an installed package, the package records no valid checksum for it, or the executable cannot be read.</td>
+    <td>TapMap cannot compare the executable with a recorded checksum. The executable does not belong to an installed package, its package cannot be determined reliably, the package is not completely installed or records no valid checksum for it, or the executable cannot be read.</td>
   </tr>
 </table>
+
+A mismatch can also occur briefly while a package is being upgraded.
 
 A matching checksum indicates that the executable matches the checksum recorded by the installed package. It does not authenticate the publisher and does not show where the package was obtained. MD5 detects changes to the file, but does not protect against deliberate manipulation by someone with administrative access.
 

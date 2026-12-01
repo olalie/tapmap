@@ -7,10 +7,12 @@
 ### Improvements
 - The default Docker configuration no longer uses the host PID namespace (`--pid host`). Process names for host processes remain available as an explicit option.
 - Linux application verification now compares the executable with its recorded package checksum, independently of configured APT repositories.
+- Linux application information is read directly from the package database instead of running `dpkg` commands, which makes it faster.
 
 ### Fixes
 - Reduced Docker image size by excluding release installers from the build context.
 - Fixed incorrect Linux verification failures caused by package integrity check timeouts.
+- Fixed incorrect Linux application identification and verification when observed processes use a different filesystem from TapMap.
 
 ### Documentation
 - Added instructions for persistent environment variables on Windows and Linux, covering both manual launch and automatic startup.
@@ -19,6 +21,7 @@
 - Qualified the Docker results in Backend Testing.
 - Listed supported architectures, including ARM64 for the Docker image.
 - Described what Linux application verification shows and what it does not show.
+- Described application information in Docker.
 
 ## 1.14.7 - 2026-11-24
 

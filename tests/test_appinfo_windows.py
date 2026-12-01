@@ -156,7 +156,7 @@ def test_resolve_identity_uses_version_info_and_always_defers(monkeypatch) -> No
         lambda path: {"ProductName": "Contoso Suite", "CompanyName": "Contoso Ltd"},
     )
 
-    identity = backend.resolve_identity(r"C:\Apps\Foo.exe")
+    identity = backend.resolve_identity(r"C:\Apps\Foo.exe", None)
 
     assert identity.name == "Contoso Suite"
     assert identity.creator == "Contoso Ltd"
@@ -170,7 +170,7 @@ def test_resolve_identity_leaves_creator_unresolved_when_company_name_absent(mon
 
     monkeypatch.setattr(version_info, "get_version_info", lambda path: {})
 
-    identity = backend.resolve_identity(r"C:\Apps\Foo.exe")
+    identity = backend.resolve_identity(r"C:\Apps\Foo.exe", None)
 
     assert identity.creator is None
 
@@ -200,7 +200,7 @@ def test_resolve_verification_combines_signature_with_identity(monkeypatch) -> N
     )
 
     metadata = backend.resolve_verification(
-        r"C:\Apps\Foo.exe", _identity(name="Contoso Suite", creator="Contoso Ltd")
+        r"C:\Apps\Foo.exe", None, _identity(name="Contoso Suite", creator="Contoso Ltd")
     )
 
     assert metadata.name == "Contoso Suite"
@@ -220,7 +220,7 @@ def test_resolve_verification_uses_identity_creator_over_publisher(monkeypatch) 
     )
 
     metadata = backend.resolve_verification(
-        r"C:\Apps\Foo.exe", _identity(creator="Contoso Ltd")
+        r"C:\Apps\Foo.exe", None, _identity(creator="Contoso Ltd")
     )
 
     assert metadata.creator == "Contoso Ltd"
@@ -238,7 +238,7 @@ def test_resolve_verification_falls_back_to_publisher_when_identity_creator_abse
         lambda path: ("SignedAndTrusted", "None", "Contoso Ltd"),
     )
 
-    metadata = backend.resolve_verification(r"C:\Apps\Foo.exe", _identity(creator=None))
+    metadata = backend.resolve_verification(r"C:\Apps\Foo.exe", None, _identity(creator=None))
 
     assert metadata.creator == "Contoso Ltd"
 
@@ -254,7 +254,7 @@ def test_resolve_verification_falls_back_to_trust_override_when_unsigned(monkeyp
         trust_override, "check_trust_override", lambda path: (True, "Override Publisher")
     )
 
-    metadata = backend.resolve_verification(r"C:\Apps\Foo.exe", _identity(creator=None))
+    metadata = backend.resolve_verification(r"C:\Apps\Foo.exe", None, _identity(creator=None))
 
     assert metadata.signature_state == "SignedAndTrusted"
     assert metadata.signature_state_details == "WinVerifyTrustOverride"
@@ -281,7 +281,7 @@ def test_resolve_verification_does_not_consult_trust_override_when_already_signe
         lambda path: calls.append(path) or (True, "Should not be used"),
     )
 
-    metadata = backend.resolve_verification(r"C:\Apps\Foo.exe", _identity(creator=None))
+    metadata = backend.resolve_verification(r"C:\Apps\Foo.exe", None, _identity(creator=None))
 
     assert calls == []
     assert metadata.verification_status == VerificationStatus.FAILED

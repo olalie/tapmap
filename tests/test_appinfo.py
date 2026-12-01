@@ -165,11 +165,20 @@ class _FakeBackend:
         self.block = block
         self.identity_calls: list[str] = []
         self.verification_calls: list[str] = []
+        self.verification_filesystem_keys: list[str | None] = []
+        self.filesystem_keys: dict[int, str] = {}
         self.fail_verification = False
 
-    def resolve_identity(self, exe_path: str) -> ApplicationMetadata:
+    def filesystem_key(self, pid: int | None) -> str | None:
+        """Return the key configured for pid, or None for TapMap's own filesystem."""
+        return self.filesystem_keys.get(pid) if pid is not None else None
+
+    def resolve_identity(self, exe_path: str, filesystem_key: str | None) -> ApplicationMetadata:
+        """Record the call and name the result after the file and its filesystem."""
         self.identity_calls.append(exe_path)
         name = os.path.splitext(os.path.basename(exe_path))[0]
+        if filesystem_key is not None:
+            name = f"{name}@{filesystem_key}"
         return ApplicationMetadata(
             name=name,
             creator="Some Vendor" if not self.defer else None,
@@ -179,9 +188,11 @@ class _FakeBackend:
         )
 
     def resolve_verification(
-        self, exe_path: str, identity: ApplicationMetadata
+        self, exe_path: str, filesystem_key: str | None, identity: ApplicationMetadata
     ) -> ApplicationMetadata:
+        """Record the call and return VERIFIED, optionally blocking or raising first."""
         self.verification_calls.append(exe_path)
+        self.verification_filesystem_keys.append(filesystem_key)
         if self.block is not None:
             self.block.wait(timeout=5)
         if self.fail_verification:
@@ -368,3 +379,62 @@ def test_enrich_flattens_pending_verification_status_as_none(
     assert conn["app_name"] == "foo"
 
     app_info._executor.shutdown(wait=True)  # type: ignore[union-attr]
+
+
+def test_lookup_caches_the_same_exe_path_separately_per_filesystem(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One exe path in two foreign filesystems and TapMap's own is resolved three times."""
+    backend = _FakeBackend(defer=True)
+    backend.filesystem_keys = {101: "fs-a", 202: "fs-b"}
+    _install_fake_backend(monkeypatch, backend)
+    app_info = AppInfo(tmp_path)
+
+    names = [
+        app_info.lookup("/usr/bin/curl", 101).name,
+        app_info.lookup("/usr/bin/curl", 202).name,
+        app_info.lookup("/usr/bin/curl").name,
+        app_info.lookup("/usr/bin/curl", 101).name,
+    ]
+    app_info._executor.shutdown(wait=True)  # type: ignore[union-attr]
+
+    assert names == ["curl@fs-a", "curl@fs-b", "curl", "curl@fs-a"]
+    assert len(backend.identity_calls) == 3
+    assert set(backend.verification_filesystem_keys) == {None, "fs-a", "fs-b"}
+    assert app_info.lookup("/usr/bin/curl", 202).name == "curl@fs-b"
+
+
+def test_resolved_for_uses_the_most_recently_used_filesystem(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An exe path resolved in several filesystems reports the most recently looked-up one."""
+    backend = _FakeBackend(defer=False)
+    backend.filesystem_keys = {101: "fs-a", 202: "fs-b"}
+    _install_fake_backend(monkeypatch, backend)
+    app_info = AppInfo(tmp_path)
+
+    app_info.lookup("/usr/bin/curl", 101)
+    app_info.lookup("/usr/bin/curl", 202)
+    assert app_info.resolved_for(["/usr/bin/curl"])["/usr/bin/curl"].name == "curl@fs-b"
+
+    app_info.lookup("/usr/bin/curl", 101)
+    assert app_info.resolved_for(["/usr/bin/curl"])["/usr/bin/curl"].name == "curl@fs-a"
+
+
+def test_enrich_resolves_each_connection_in_its_process_filesystem(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """enrich() passes each connection's integer pid to the lookup and ignores other pid values."""
+    backend = _FakeBackend(defer=False)
+    backend.filesystem_keys = {101: "fs-a"}
+    _install_fake_backend(monkeypatch, backend)
+    app_info = AppInfo(tmp_path)
+
+    conns = [
+        {"exe": "/usr/bin/curl", "pid": 101},
+        {"exe": "/usr/bin/curl", "pid": None},
+        {"exe": "/usr/bin/curl"},
+    ]
+    app_info.enrich(conns)
+
+    assert [conn["app_name"] for conn in conns] == ["curl@fs-a", "curl", "curl"]

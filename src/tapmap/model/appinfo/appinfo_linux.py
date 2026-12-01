@@ -6,10 +6,11 @@ import os
 
 from . import linux_package_info
 from .app_info import ApplicationMetadata, VerificationStatus, _get_creator
-from .linux_package_info import ChecksumResult
+from .linux_package_info import ChecksumResult, PackageOwnershipUncertain
+from .linux_process_root import ProcessRoots
 
 
-def _get_best_app_name(exe_path: str, package: str) -> str:
+def _get_best_app_name(root_fd: int, exe_path: str, package: str) -> str:
     """Return the best application name for display.
 
     Preference:
@@ -17,33 +18,65 @@ def _get_best_app_name(exe_path: str, package: str) -> str:
       2. The dpkg package name.
       3. Executable filename.
     """
-    desktop_name = linux_package_info.find_desktop_name(package)
+    desktop_name = linux_package_info.find_desktop_name(root_fd, package)
     return desktop_name or package or os.path.splitext(os.path.basename(exe_path))[0]
 
 
-class LinuxAppInfoBackend:
-    """Resolve ApplicationMetadata using dpkg package ownership and recorded checksums."""
+def _filename_metadata(exe_path: str, signature_state: str | None) -> ApplicationMetadata:
+    """Return terminal UNKNOWN metadata named after the executable's filename."""
+    return ApplicationMetadata(
+        name=os.path.splitext(os.path.basename(exe_path))[0],
+        creator=_get_creator(None, None),
+        verification_status=VerificationStatus.UNKNOWN,
+        signature_state=signature_state,
+        signature_state_details=None,
+    )
 
-    def resolve_identity(self, exe_path: str) -> ApplicationMetadata:
-        """Resolve name/creator for one executable path (uncached).
+
+class LinuxAppInfoBackend:
+    """Resolve ApplicationMetadata from the dpkg database of each process's own filesystem."""
+
+    def __init__(self) -> None:
+        """Create a backend with an empty process filesystem registry.
+
+        Raises:
+            OSError: If TapMap's own root cannot be read.
+        """
+        self._roots = ProcessRoots()
+
+    def filesystem_key(self, pid: int | None) -> str | None:
+        """Return the key of pid's filesystem root and remember pid as one of its users.
+
+        Return None for TapMap's own filesystem or when pid is None, and
+        linux_process_root.UNAVAILABLE_FILESYSTEM when pid's root cannot be read.
+        """
+        return self._roots.filesystem_key(pid)
+
+    def resolve_identity(self, exe_path: str, filesystem_key: str | None) -> ApplicationMetadata:
+        """Resolve name/creator for one executable path in the given filesystem (uncached).
 
         Terminal (verification_status set, nothing deferred) when the
+        filesystem is unavailable, package ownership is uncertain, or the
         executable isn't owned by any dpkg package.
         """
-        real_path = os.path.realpath(exe_path)
-        package = linux_package_info.find_owning_package(real_path)
+        try:
+            root_fd = self._roots.open_root(filesystem_key)
+        except OSError:
+            return _filename_metadata(exe_path, None)
 
-        if package is None:
-            return ApplicationMetadata(
-                name=os.path.splitext(os.path.basename(exe_path))[0],
-                creator=_get_creator(None, None),
-                verification_status=VerificationStatus.UNKNOWN,
-                signature_state="Unpackaged",
-                signature_state_details=None,
-            )
+        try:
+            real_path = _real_path(exe_path, filesystem_key)
+            package = linux_package_info.find_owning_package(root_fd, real_path)
+            if package is None:
+                return _filename_metadata(exe_path, "Unpackaged")
 
-        name = _get_best_app_name(exe_path, package)
-        creator = _get_creator(linux_package_info.find_creator(package), None)
+            name = _get_best_app_name(root_fd, exe_path, package)
+            creator = _get_creator(linux_package_info.find_creator(root_fd, package), None)
+        except PackageOwnershipUncertain:
+            return _filename_metadata(exe_path, None)
+        finally:
+            os.close(root_fd)
+
         return ApplicationMetadata(
             name=name,
             creator=creator,
@@ -53,50 +86,58 @@ class LinuxAppInfoBackend:
         )
 
     def resolve_verification(
-        self, exe_path: str, identity: ApplicationMetadata
+        self, exe_path: str, filesystem_key: str | None, identity: ApplicationMetadata
     ) -> ApplicationMetadata:
         """Resolve verification status using the executable's recorded package checksum.
 
         Return FAILED on a confirmed mismatch and UNKNOWN when the
         comparison cannot be completed.
         """
-        real_path = os.path.realpath(exe_path)
-        package = linux_package_info.find_owning_package(real_path)
-
-        if package is None:
-            # Package may have been removed since resolve_identity() ran.
-            return ApplicationMetadata(
-                name=identity.name,
-                creator=identity.creator,
-                verification_status=VerificationStatus.UNKNOWN,
-                signature_state="Unpackaged",
-                signature_state_details=None,
+        try:
+            root_fd = self._roots.open_root(filesystem_key)
+        except OSError:
+            return _verification_metadata(
+                identity, VerificationStatus.UNKNOWN, "PackageChecksumUnavailable"
             )
 
-        checksum_result = linux_package_info.check_executable_checksum(package, real_path)
+        try:
+            real_path = _real_path(exe_path, filesystem_key)
+            package = linux_package_info.find_owning_package(root_fd, real_path)
+            if package is None:
+                # Package may have been removed since resolve_identity() ran.
+                return _verification_metadata(identity, VerificationStatus.UNKNOWN, "Unpackaged")
+
+            checksum_result = linux_package_info.check_executable_checksum(
+                root_fd, package, real_path
+            )
+        except PackageOwnershipUncertain:
+            checksum_result = ChecksumResult.UNAVAILABLE
+        finally:
+            os.close(root_fd)
 
         if checksum_result is ChecksumResult.MISMATCH:
-            return ApplicationMetadata(
-                name=identity.name,
-                creator=identity.creator,
-                verification_status=VerificationStatus.FAILED,
-                signature_state="PackageModified",
-                signature_state_details=None,
-            )
-
+            return _verification_metadata(identity, VerificationStatus.FAILED, "PackageModified")
         if checksum_result is ChecksumResult.UNAVAILABLE:
-            return ApplicationMetadata(
-                name=identity.name,
-                creator=identity.creator,
-                verification_status=VerificationStatus.UNKNOWN,
-                signature_state="PackageChecksumUnavailable",
-                signature_state_details=None,
+            return _verification_metadata(
+                identity, VerificationStatus.UNKNOWN, "PackageChecksumUnavailable"
             )
+        return _verification_metadata(identity, VerificationStatus.VERIFIED, "PackageVerified")
 
-        return ApplicationMetadata(
-            name=identity.name,
-            creator=identity.creator,
-            verification_status=VerificationStatus.VERIFIED,
-            signature_state="PackageVerified",
-            signature_state_details=None,
-        )
+
+def _real_path(exe_path: str, filesystem_key: str | None) -> str:
+    """Return exe_path with symlinks resolved when it belongs to TapMap's own filesystem."""
+    # realpath follows symlinks in TapMap's filesystem, not the process's.
+    return os.path.realpath(exe_path) if filesystem_key is None else exe_path
+
+
+def _verification_metadata(
+    identity: ApplicationMetadata, status: VerificationStatus, signature_state: str
+) -> ApplicationMetadata:
+    """Return identity completed with a verification result."""
+    return ApplicationMetadata(
+        name=identity.name,
+        creator=identity.creator,
+        verification_status=status,
+        signature_state=signature_state,
+        signature_state_details=None,
+    )
