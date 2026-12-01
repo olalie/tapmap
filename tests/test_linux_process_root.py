@@ -180,3 +180,101 @@ def test_only_the_most_recent_pids_of_a_filesystem_are_remembered(
 
     with pytest.raises(OSError):
         roots.open_root(key)
+
+
+@pytest.fixture
+def procfs(proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Treat tmp_path as TapMap's procfs and point /proc/<pid>/exe at <tmp>/proc/<pid>/exe."""
+    monkeypatch.setattr(linux_process_root, "_PROC_DIR", str(tmp_path))
+    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
+    sandbox = tmp_path / "fdinfo"
+    sandbox.mkdir()
+    return sandbox
+
+
+def _run_executable(proc_dir: Path, pid: int, executable: Path) -> None:
+    """Emulate process pid running executable."""
+    (proc_dir / str(pid) / "exe").symlink_to(executable)
+
+
+def test_procfs_root_running_the_file_at_its_path_uses_tapmap_own_filesystem(
+    proc_dir: Path, procfs: Path, tmp_path: Path
+) -> None:
+    """A sandboxed process running the file at its executable path uses TapMap's filesystem."""
+    executable = tmp_path / "firefox"
+    executable.write_bytes(b"firefox")
+    _start_process(proc_dir, 101, procfs)
+    _run_executable(proc_dir, 101, executable)
+
+    assert ProcessRoots().filesystem_key(101) is None
+
+
+def test_procfs_root_running_another_file_is_unavailable(
+    proc_dir: Path, procfs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sandboxed process whose executable differs from the file at its path is unavailable."""
+    executed = tmp_path / "executed-firefox"
+    executed.write_bytes(b"executed firefox")
+    at_path = tmp_path / "firefox"
+    at_path.write_bytes(b"host firefox")
+    _start_process(proc_dir, 101, procfs)
+    _run_executable(proc_dir, 101, executed)
+    # The kernel reports the executable path, which TapMap resolves in its own filesystem.
+    monkeypatch.setattr(linux_process_root.os, "readlink", lambda _path: str(at_path))
+
+    assert ProcessRoots().filesystem_key(101) == UNAVAILABLE_FILESYSTEM
+
+
+def test_procfs_root_with_missing_executable_is_unavailable(proc_dir: Path, procfs: Path) -> None:
+    """A sandboxed process without an executable link is unavailable."""
+    _start_process(proc_dir, 101, procfs)
+
+    assert ProcessRoots().filesystem_key(101) == UNAVAILABLE_FILESYSTEM
+
+
+def test_root_outside_procfs_keeps_its_filesystem_even_for_the_same_executable(
+    proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A foreign root running a file shared with TapMap's filesystem keeps its own key."""
+    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
+    container = _filesystem(tmp_path, "container", b"container")
+    executable = tmp_path / "firefox"
+    executable.write_bytes(b"firefox")
+    _start_process(proc_dir, 101, container)
+    _run_executable(proc_dir, 101, executable)
+    roots = ProcessRoots()
+
+    key = roots.filesystem_key(101)
+
+    assert key is not None and key != UNAVAILABLE_FILESYSTEM
+    assert _marker(roots.open_root(key)) == b"container"
+
+
+def test_missing_procfs_leaves_foreign_roots_unchanged(
+    proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without /proc in TapMap's filesystem, foreign roots keep their own keys."""
+    monkeypatch.setattr(linux_process_root, "_PROC_DIR", str(tmp_path / "missing"))
+    container = _filesystem(tmp_path, "container", b"container")
+    _start_process(proc_dir, 101, container)
+    roots = ProcessRoots()
+
+    key = roots.filesystem_key(101)
+
+    assert _marker(roots.open_root(key)) == b"container"
+
+
+def test_uninspectable_procfs_leaves_foreign_roots_unchanged(
+    proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When /proc cannot be inspected, foreign roots keep their own keys."""
+    not_a_directory = tmp_path / "file"
+    not_a_directory.write_bytes(b"")
+    monkeypatch.setattr(linux_process_root, "_PROC_DIR", str(not_a_directory / "proc"))
+    container = _filesystem(tmp_path, "container", b"container")
+    _start_process(proc_dir, 101, container)
+    roots = ProcessRoots()
+
+    key = roots.filesystem_key(101)
+
+    assert _marker(roots.open_root(key)) == b"container"

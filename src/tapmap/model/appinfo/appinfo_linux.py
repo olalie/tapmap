@@ -49,6 +49,8 @@ class LinuxAppInfoBackend:
 
         Return None for TapMap's own filesystem or when pid is None, and
         linux_process_root.UNAVAILABLE_FILESYSTEM when pid's root cannot be read.
+        For sandboxed processes, use TapMap's own filesystem when the executable
+        is the same file.
         """
         return self._roots.filesystem_key(pid)
 

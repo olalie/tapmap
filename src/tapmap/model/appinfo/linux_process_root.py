@@ -10,7 +10,9 @@ from typing import Final
 # Filesystem key for a process whose root cannot be determined.
 UNAVAILABLE_FILESYSTEM: Final[str] = "unavailable"
 
+_PROC_DIR: Final[str] = "/proc"
 _PROC_ROOT_TEMPLATE: Final[str] = "/proc/{pid}/root"
+_PROC_EXE_TEMPLATE: Final[str] = "/proc/{pid}/exe"
 _OWN_ROOT: Final[str] = "/"
 _RECENT_PIDS_PER_FILESYSTEM: Final[int] = 8
 _MAX_FILESYSTEMS: Final[int] = 64
@@ -30,6 +32,7 @@ class ProcessRoots:
             OSError: If TapMap's own root cannot be read.
         """
         self._own_key = _root_key(os.stat(_OWN_ROOT))
+        self._procfs_device = _procfs_device()
         self._recent_pids: OrderedDict[str, deque[int]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -37,16 +40,22 @@ class ProcessRoots:
         """Return the key of pid's filesystem root and remember pid as one of its users.
 
         Return None for TapMap's own root or when pid is None, and
-        UNAVAILABLE_FILESYSTEM when pid's root cannot be read.
+        UNAVAILABLE_FILESYSTEM when pid's root cannot be read. For a root in
+        TapMap's procfs, return None when pid runs the file at its executable
+        path in TapMap's filesystem, otherwise UNAVAILABLE_FILESYSTEM.
         """
         if pid is None:
             return None
         try:
-            key = _root_key(os.stat(_PROC_ROOT_TEMPLATE.format(pid=pid)))
+            root_stat = os.stat(_PROC_ROOT_TEMPLATE.format(pid=pid))
         except OSError:
             return UNAVAILABLE_FILESYSTEM
+        key = _root_key(root_stat)
         if key == self._own_key:
             return None
+        # Some sandboxed processes use a procfs root without a package database.
+        if root_stat.st_dev == self._procfs_device:
+            return _procfs_root_filesystem_key(pid)
 
         with self._lock:
             pids = self._recent_pids.setdefault(key, deque(maxlen=_RECENT_PIDS_PER_FILESYSTEM))
@@ -107,6 +116,27 @@ class ProcessRoots:
                     pids.remove(pid)
             if not pids:
                 del self._recent_pids[filesystem_key]
+
+
+def _procfs_device() -> int | None:
+    """Return the device of TapMap's procfs, or None when /proc cannot be inspected."""
+    try:
+        return os.stat(_PROC_DIR).st_dev
+    except OSError:
+        return None
+
+
+def _procfs_root_filesystem_key(pid: int) -> str | None:
+    """Return None if pid runs the file at its executable path in TapMap's filesystem.
+
+    Return UNAVAILABLE_FILESYSTEM when that file differs or cannot be read.
+    """
+    exe_link = _PROC_EXE_TEMPLATE.format(pid=pid)
+    try:
+        is_same_file = os.path.samestat(os.stat(exe_link), os.stat(os.readlink(exe_link)))
+    except OSError:
+        return UNAVAILABLE_FILESYSTEM
+    return None if is_same_file else UNAVAILABLE_FILESYSTEM
 
 
 def _root_key(root_stat: os.stat_result) -> str:
