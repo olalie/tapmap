@@ -2,9 +2,11 @@
 
 This document describes the investigation and resolution of a startup performance regression observed after AppInfo was introduced.
 
-It records the observed problem, performance measurements, identified causes, alternative solutions considered, the chosen approach, its implementation, and the resulting startup performance.
+It records the observed problem, performance measurements, identified causes, alternative solutions considered, the chosen approach, and its implementation. [Current Linux performance](#current-linux-performance) describes how the current Linux implementation performs.
 
-_Last reviewed: 2026-08-16_
+The measurements under [Investigation](#investigation) were taken before progressive background verification was introduced. They remain valid as the reason for that change, but the Linux measurements no longer describe the current Linux implementation.
+
+_Last reviewed: 2026-12-01_
 
 ---
 
@@ -12,7 +14,7 @@ _Last reviewed: 2026-08-16_
 
 After AppInfo was introduced, TapMap showed a significant startup regression. Network connections and map lines that previously became visible almost immediately could take close to 10 seconds, or two to three network snapshot intervals, to appear.
 
-The goal is to identify the cause of this regression and restore fast startup without removing AppInfo functionality or compromising the quality of the application information it provides.
+The goal was to identify the cause of this regression and restore fast startup without removing AppInfo functionality or compromising the quality of the application information it provides.
 
 ---
 
@@ -22,7 +24,7 @@ Startup and AppInfo processing were measured to identify where the additional pr
 
 AppInfo was measured separately on Windows, macOS, and Linux. The measurements below identify the dominant operations and show the effect of the existing in-memory cache.
 
-No verification behavior was changed during these measurements.
+No verification behavior was changed during these measurements. The hardware and measurement method were not recorded.
 
 ### Windows
 
@@ -42,9 +44,9 @@ The cost increased significantly with executable size. VERSIONINFO lookup, publi
 
 Conclusion:
 
-- Windows startup cost is dominated by `FileSignatureInfo.GetFromFileStream()`
-- large executables are particularly expensive to verify
-- the existing AppInfo cache is effective after the initial lookup
+- Windows startup cost was dominated by `FileSignatureInfo.GetFromFileStream()`
+- large executables were particularly expensive to verify
+- the existing AppInfo cache was effective after the initial lookup
 
 ### macOS
 
@@ -62,9 +64,9 @@ The `spctl` check is used to obtain notarization information. Notarization is ad
 
 Conclusion:
 
-- macOS startup cost is dominated by `spctl`
-- the expensive operation provides notarization information rather than the primary verification result
-- the existing AppInfo cache is effective after the initial lookup
+- macOS startup cost was dominated by `spctl`
+- the expensive operation provided notarization information rather than the primary verification result
+- the existing AppInfo cache was effective after the initial lookup
 
 ### Linux
 
@@ -89,25 +91,25 @@ Secondary costs were:
 
 Conclusion:
 
-- Linux startup cost is dominated by `dpkg -V`
-- package ownership and repository lookups add smaller secondary costs
-- the existing AppInfo cache is effective after the initial lookup
+- Linux startup cost was dominated by `dpkg -V`
+- package ownership and repository lookups added smaller secondary costs
+- the existing AppInfo cache was effective after the initial lookup
 
-Note: Linux verification no longer uses `dpkg -V` or `apt-cache policy`. TapMap now compares only the executable with the checksum recorded by its installed package. See [Application Information](application-information.md#package-checksum).
+Note: These Linux measurements were taken before progressive background verification was introduced, with the Linux implementation of that time. TapMap no longer runs `dpkg -V`, `dpkg -S`, or `apt-cache policy`. It reads the package database directly and compares only the executable with the checksum recorded by its installed package. See [Current Linux performance](#current-linux-performance) and [Application Information](application-information.md#package-checksum).
 
 ### Summary of measurement findings
 
-The measurements confirm that AppInfo processing accounts for the observed startup delay, with most of the time spent in a small number of operating-system-specific operations.
+The measurements confirmed that AppInfo processing accounted for the observed startup delay, with most of the time spent in a small number of operating-system-specific operations.
 
-On all three platforms, cold AppInfo processing is dominated by specific operating-system verification operations:
+On all three platforms, cold AppInfo processing was dominated by specific operating-system verification operations:
 
 - Windows: `FileSignatureInfo.GetFromFileStream()`
 - macOS: `spctl`
-- Linux: `dpkg -V`
+- Linux: `dpkg -V` (no longer used)
 
-The existing in-memory cache is highly effective, making repeated AppInfo lookups effectively free.
+The existing in-memory cache was highly effective, making repeated AppInfo lookups effectively free.
 
-The performance problem is therefore primarily a cold-start problem caused by expensive operating-system-specific verification work.
+The performance problem was therefore primarily a cold-start problem caused by expensive operating-system-specific verification work.
 
 ---
 
@@ -137,7 +139,7 @@ This preserves useful AppInfo at startup while moving the operations responsible
 
 ### Parallel verification
 
-Potentially useful as a secondary optimization. Processing multiple applications concurrently could reduce total collection time, but would not by itself remove AppInfo verification from the startup-critical path and could increase CPU, disk, or subprocess load.
+Potentially useful as a secondary optimization. Processing multiple applications concurrently could reduce total collection time, but would not by itself remove AppInfo verification from the startup-critical path and could increase CPU, disk, or subprocess load. The chosen approach uses limited parallelism with two background worker threads.
 
 ### Persistent AppInfo cache
 
@@ -164,13 +166,13 @@ The fields populated by background verification are:
 - `app_signature_state_details`
 - `app_creator` when it was not resolved during the initial identity lookup
 
-Background verification uses two worker threads. AppInfo tracks verification already in progress for each executable so that repeated lookups do not submit duplicate work.
+Background verification uses two worker threads. AppInfo tracks verification already in progress for each executable in each filesystem so that repeated lookups do not submit duplicate work.
 
-Completed verification results are stored in the existing AppInfo cache. The normal polling flow reads resolved information from this cache and updates the retained UI cache. This also allows AppInfo to be completed for an application whose connection is no longer present in the latest network snapshot but is still retained in the UI cache.
+Completed verification results are stored in the existing AppInfo cache. The normal polling flow reads resolved information from this cache and updates the retained UI cache and Significant Connections. This also allows AppInfo to be completed for an application whose connection is no longer present in the latest network snapshot but is still retained in the UI cache.
 
 While verification information is pending, the UI represents it with a white status bullet and `Retrieving...`. If creator information is also still pending, it is shown as `Retrieving...` rather than `Unknown creator`. Once background verification completes, the resolved values replace the pending presentation on a subsequent poll.
 
-The verification operations and their interpretation are unchanged. The architectural change affects when the expensive work is performed and when its results become visible, not the verification semantics.
+Progressive background verification did not change the verification operations or their interpretation. It changed when the expensive work is performed and when its results become visible. Linux verification has since been changed separately; see [Application Information](application-information.md#linux).
 
 ### Platform guidance
 
@@ -184,3 +186,86 @@ References:
 
 - [Microsoft: Best practices for your WinUI app's startup performance](https://learn.microsoft.com/en-us/windows/apps/develop/performance/app-startup-performance)
 - [Apple: Improving app responsiveness](https://developer.apple.com/documentation/xcode/improving-app-responsiveness)
+
+---
+
+## Current Linux performance
+
+These measurements describe the current Linux implementation on one system. They show the order of magnitude and the effect of the AppInfo cache. Results on other systems depend on hardware, the size of the package database, and the applications in use.
+
+### What runs when
+
+On Linux, identity resolution runs synchronously during a poll, once for each combination of executable and filesystem not yet in the AppInfo cache:
+
+- **Debian/Ubuntu packages**: TapMap searches the package database of the process's filesystem for the package that owns the executable, then reads the package's metadata and desktop entries. An executable that no package owns requires a search of the whole database.
+- **Snap applications**: TapMap checks the mounted Snap revision and requests the Snap's metadata from snapd.
+
+Verification runs in two background worker threads, outside the synchronous polling path. It can still compete with polling for CPU and disk:
+
+- **Debian/Ubuntu packages**: TapMap computes the executable's checksum. The time depends mainly on the size of the executable.
+- **Snap applications**: TapMap requests the revision assertion from snapd.
+
+Socket communication for each snapd request is limited to 1 second. If snapd cannot be reached or does not respond in time, TapMap does not contact it again for 60 seconds. In a test with a simulated snapd that accepted connections but never responded, the AppInfo lookups of the first simulated poll were delayed by about 1 second in total, and the remaining Snap lookups in that test did not contact snapd.
+
+### Test system
+
+| | |
+|---|---|
+| CPU | Intel Pentium 4415U, 2 cores, 4 threads |
+| Memory | 7.6 GB |
+| Storage | SATA SSD |
+| Operating system | Ubuntu 24.04.4 LTS, kernel 7.0 |
+| Package database | 1,875 packages with file lists (13.6 MB) |
+| Software | TapMap development version (commit 5b47a44), Python 3.13, Docker 29.7 |
+
+The system ran a normal desktop session, and the operating system's file cache was warm. Measured on 2026-12-01.
+
+### Identity and verification per executable
+
+TapMap 1.14.7 and the current implementation were measured with the same list of 112 executables. Each version ran three times in fresh processes, alternating between versions after one discarded warm-up run each.
+
+For each executable, identity and then verification were measured one after the other in a single thread. The totals are sums of these sequential steps. They are not the elapsed time of background verification in TapMap, which uses two worker threads.
+
+| Executables | Step | TapMap 1.14.7 | Current |
+|---|---|---|---|
+| 105 owned by a Debian/Ubuntu package | Identity (median / 95th percentile) | 279 / 342 ms | 29 / 110 ms |
+| | Verification (median / 95th percentile / maximum) | 311 / 612 / 4,982 ms | 31 / 128 / 610 ms |
+| 4 not owned by any package | Identity (median) | 207 ms | 77 ms |
+| 3 Snap executables | Identity (median) | 206 ms | 5 ms |
+| | Verification (median) | not applicable | 8 ms |
+| All 112 | Total identity time per run | 30.8–31.9 s | 4.6–5.8 s |
+| | Total verification time per run | 47.9–48.6 s | 5.6–6.9 s |
+
+TapMap 1.14.7 did not identify Snap applications and treated them as executables not owned by any package.
+
+### AppInfo during polling
+
+TapMap's polling loop was run from an empty AppInfo cache at the normal 5-second interval, three times for each configuration, with the connections present at the time.
+
+- **AppInfo enrichment** is the time spent in AppInfo during a poll, mostly identity resolution.
+- **Complete poll** includes collecting connections, AppInfo enrichment, and updating TapMap's state. GeoIP databases were not installed.
+- **Verification complete** is when the last background verification finished, measured from the start of the first poll.
+
+Completed verification results are added to TapMap's state during the next poll. They can therefore appear up to one poll interval after verification completes. When results became visible in the UI was not measured.
+
+| | Native | Docker, extended process identification |
+|---|---|---|
+| Identity lookups in the first poll | 4 | 10–11 |
+| AppInfo enrichment, first poll | 248–297 ms | 1.59–1.81 s |
+| Complete poll, first poll | 318–374 ms | 1.71–1.94 s |
+| AppInfo enrichment, later polls | 0.2–0.4 ms | 0.4–1.2 ms |
+| Complete poll, later polls | 66–150 ms | 159–190 ms |
+| Background verifications | 3 | 7–8 |
+| Verification complete | 0.8–0.9 s | 1.9–2.2 s |
+
+The native workload included Visual Studio Code (Debian package), a command-line tool not owned by any package, and Firefox (Snap).
+
+With a populated AppInfo cache, AppInfo added about 1 ms or less to a poll. The remaining poll time was mainly spent collecting connections.
+
+The first poll took longer in Docker with extended process identification. In the measured configuration, more executables were identified, including system services, and identity resolution took longer per executable. Which host processes and filesystems TapMap can access depends on the host and container configuration. Because Snap-specific identification is not supported in Docker, Snap executables are looked up like other executables in the Debian/Ubuntu package database of the process's filesystem. Normally no package owns them, and the same result applies when that filesystem has no package database: the application is named after the executable file and shown as Unknown. If the process's filesystem cannot be read, the result is also Unknown and no lookup takes place.
+
+In the default Docker configuration, TapMap cannot see host processes. Their connections reach AppInfo without an executable and are not looked up, so AppInfo only processes executables inside the TapMap container. This configuration was not measured separately.
+
+### Windows and macOS
+
+Windows and macOS were not measured again. Their verification operations are unchanged since the investigation above and now run in the background.
