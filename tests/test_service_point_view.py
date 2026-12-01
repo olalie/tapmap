@@ -992,7 +992,10 @@ def test_build_app_click_details_includes_verification_status_note() -> None:
         place="Somewhere", country_code=None, entries=entries
     )
 
-    assert "Verification status is evaluated by the operating system, not by TapMap." in details
+    assert (
+        "Verification status is based on information from the operating system and package systems."
+        in details
+    )
 
 
 def test_build_app_click_details_never_shows_process_pid_ip_or_port() -> None:
@@ -1044,7 +1047,10 @@ def test_build_view_from_cache_technical_details_off_uses_app_click_details() ->
 
     assert "Network operator:" in detail
     assert "Firefox" in detail
-    assert "Verification status is evaluated by the operating system, not by TapMap." in detail
+    assert (
+        "Verification status is based on information from the operating system and package systems."
+        in detail
+    )
     assert "Services:" not in detail
 
 

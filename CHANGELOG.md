@@ -3,6 +3,7 @@
 ### Features
 - In Docker, TapMap now writes log messages to the container log (stderr), in addition to `tapmap.log`.
 - In Docker, TapMap now writes notifications for new Significant Connections to the container log (stdout), prefixed with `TAPMAP NOTIFICATION:` and controlled by **Notifications (N)**.
+- On native Linux, TapMap now identifies Snap applications using information from snapd. Verification requires a matching Snap Store revision assertion issued to a verified publisher. Applications whose names change as a result, such as App Center, may be reported once as a new application.
 
 ### Improvements
 - The default Docker configuration no longer uses the host PID namespace (`--pid host`). Process names for host processes remain available as an explicit option.

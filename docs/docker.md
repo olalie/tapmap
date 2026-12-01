@@ -238,7 +238,7 @@ These options significantly reduce isolation between the container and the host.
 
 Application information requires process information. In the default configuration, it is available only for processes inside the TapMap container.
 
-With the process information options above, TapMap can identify and verify host applications using the host's package database and executable files, as when TapMap runs directly on the host. See [Application Information](application-information.md#linux).
+With the process information options above, TapMap can identify and verify host applications using the host's package database and executable files, as when TapMap runs directly on the host. Snap-specific application identification and verification are not supported in Docker. See [Application Information](application-information.md#linux).
 
 ## Updating the Docker image
 

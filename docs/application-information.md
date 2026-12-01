@@ -325,7 +325,7 @@ The color indicates the result of code-signature verification. It does not indic
 
 ## Linux
 
-On Linux, TapMap uses `psutil` to identify the process and executable behind a network connection. It then uses information from the Debian/Ubuntu package system to determine the application name, creator, and verification status.
+On Linux, TapMap uses `psutil` to identify the process and executable behind a network connection. It then uses information from the Debian/Ubuntu package system to determine the application name, creator, and verification status. For Snap applications, TapMap uses information from snapd instead, as described in [Snap applications](#snap-applications).
 
 TapMap uses the package database (`/var/lib/dpkg`) of the filesystem the process runs in, when accessible. Application identification and verification depend on the available process information, package metadata, and executable files.
 
@@ -467,6 +467,72 @@ A matching checksum indicates that the executable matches the checksum recorded 
 
 The colors do not indicate whether an application is safe or malicious. For example, software installed outside the Debian/Ubuntu package system may be legitimate but will normally be shown in yellow.
 
+### Snap applications
+
+On native Linux installations, TapMap identifies executables that belong to a Snap revision. The executable must be located in `/snap/<name>/<revision>/`, and that directory must be a read-only Snap image mounted by the system. TapMap uses the revision the process is running, which may differ from the currently installed revision.
+
+TapMap reads the Snap's information from snapd through its local socket. It does not contact the Snap Store.
+
+- **Application name**: the Snap's title, name, or instance name, in that order of preference.
+- **Creator**: the Snap's publisher when the running revision has a matching Snap Store assertion issued to that publisher. Otherwise, Unknown.
+
+```text
+        executable path
+               │
+               ▼
+     mounted Snap revision?
+          │          │
+         no         yes
+          │          │
+          ▼          ▼
+     Debian/Ubuntu   snapd information
+     package system    available?
+                      │          │
+                     no         yes
+                      │          │
+                      ▼          ▼
+                     🟡     installed from
+                           the Snap Store?
+                           │          │
+                          no         yes
+                           │          │
+                           ▼          ▼
+                          🟡     snapd holds the Snap Store
+                                revision assertion for the
+                                running revision, issued
+                                to the publisher?
+                                  │          │
+                                 no         yes
+                                  │          │
+                                  ▼          ▼
+                                 🟡     publisher verified
+                                        by the Snap Store?
+                                          │          │
+                                         no         yes
+                                          │          │
+                                          ▼          ▼
+                                         🟡          🟢
+```
+
+<table>
+  <tr>
+    <td>🟢</td>
+    <td>snapd holds the Snap Store revision assertion for the running revision, the assertion was issued to the Snap's publisher, and the Snap Store has verified the publisher's identity.</td>
+  </tr>
+  <tr>
+    <td>🟡</td>
+    <td>snapd information is unavailable, the revision was installed locally rather than from the Snap Store, no matching revision assertion is available, or the publisher is not verified by the Snap Store. Publishers that are not verified, including those marked with a star in the Snap Store, are shown as the creator when the revision assertion matches the publisher.</td>
+  </tr>
+</table>
+
+TapMap does not check the contents of the Snap itself. It relies on the checks snapd performs when it installs a revision, and only reads the results that snapd provides. TapMap never shows a Snap application as Failed.
+
+A verified publisher means that the Snap Store has verified the publisher's identity. It does not mean that the Snap Store has reviewed the application or that the application is safe.
+
+If snapd information is unavailable when TapMap first identifies a Snap application, the application is shown under its Snap instance name with Unknown verification status. This result may remain cached for the rest of the TapMap session.
+
+Snap-specific application identification and verification are not supported when TapMap runs in Docker.
+
 ## Unknown applications
 
 TapMap cannot always identify the application behind a network connection.
@@ -488,4 +554,4 @@ When process information is available, a network connection is attributed to the
 
 TapMap does not maintain its own database of verified applications and does not decide whether software is safe or malicious.
 
-The displayed verification status describes the result of operating system verification and should be considered together with the other application information shown by TapMap.
+The displayed verification status is based on information from the operating system and package systems and should be considered together with the other application information shown by TapMap.

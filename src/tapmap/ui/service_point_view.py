@@ -285,7 +285,9 @@ class ServicePointViewBuilder:
 
         return f"{location_row}<br>{operators_row}<br>{apps_row}"
 
-    _VERIFICATION_STATUS_NOTE = "Verification status is evaluated by the operating system, not by TapMap."  # noqa: E501
+    _VERIFICATION_STATUS_NOTE = (
+        "Verification status is based on information from the operating system and package systems."
+    )
 
     def _build_app_click_details(
         self,

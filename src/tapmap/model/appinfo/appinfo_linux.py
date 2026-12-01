@@ -1,13 +1,21 @@
-"""Linux AppInfo backend: dpkg package ownership and recorded checksums (Debian/Ubuntu only)."""
+"""Linux AppInfo backend: dpkg package ownership and recorded checksums, and snapd for Snaps."""
 
 from __future__ import annotations
 
 import os
+import threading
 
 from . import linux_package_info
 from .app_info import ApplicationMetadata, VerificationStatus, _get_creator
 from .linux_package_info import ChecksumResult, PackageOwnershipUncertain
-from .linux_process_root import ProcessRoots
+from .linux_process_root import UNAVAILABLE_FILESYSTEM, ProcessRoots
+from .linux_snap_info import (
+    Snapd,
+    SnapdResponseError,
+    SnapdUnavailable,
+    SnapRevision,
+    find_snap_revision,
+)
 
 
 def _get_best_app_name(root_fd: int, exe_path: str, package: str) -> str:
@@ -34,15 +42,23 @@ def _filename_metadata(exe_path: str, signature_state: str | None) -> Applicatio
 
 
 class LinuxAppInfoBackend:
-    """Resolve ApplicationMetadata from the dpkg database of each process's own filesystem."""
+    """Resolve ApplicationMetadata from the dpkg database of each process's own filesystem.
 
-    def __init__(self) -> None:
-        """Create a backend with an empty process filesystem registry.
+    With Snap support, resolve executables in Snap revisions mounted in
+    TapMap's filesystem from snapd instead.
+    """
+
+    def __init__(self, *, is_snap_supported: bool = False) -> None:
+        """Create a Linux backend with optional Snap support.
 
         Raises:
             OSError: If TapMap's own root cannot be read.
         """
         self._roots = ProcessRoots()
+        self._snapd = Snapd() if is_snap_supported else None
+        # Snap identities awaiting verification, by (filesystem key, executable path).
+        self._pending_snaps: dict[tuple[str | None, str], SnapRevision] = {}
+        self._pending_snaps_lock = threading.Lock()
 
     def filesystem_key(self, pid: int | None) -> str | None:
         """Return the key of pid's filesystem root and remember pid as one of its users.
@@ -55,12 +71,22 @@ class LinuxAppInfoBackend:
         return self._roots.filesystem_key(pid)
 
     def resolve_identity(self, exe_path: str, filesystem_key: str | None) -> ApplicationMetadata:
-        """Resolve name/creator for one executable path in the given filesystem (uncached).
+        """Resolve application identity for an executable in the given filesystem (uncached).
 
         Terminal (verification_status set, nothing deferred) when the
-        filesystem is unavailable, package ownership is uncertain, or the
-        executable isn't owned by any dpkg package.
+        filesystem is unavailable, package ownership is uncertain, the
+        executable isn't owned by any dpkg package, or snapd information for
+        its Snap is unavailable.
         """
+        if self._snapd is not None and filesystem_key != UNAVAILABLE_FILESYSTEM:
+            snap_revision = find_snap_revision(exe_path)
+            if snap_revision is not None:
+                identity = _snap_identity(self._snapd, snap_revision)
+                if identity.verification_status is None:
+                    with self._pending_snaps_lock:
+                        self._pending_snaps[(filesystem_key, exe_path)] = snap_revision
+                return identity
+
         try:
             root_fd = self._roots.open_root(filesystem_key)
         except OSError:
@@ -93,8 +119,15 @@ class LinuxAppInfoBackend:
         """Resolve verification status using the executable's recorded package checksum.
 
         Return FAILED on a confirmed mismatch and UNKNOWN when the
-        comparison cannot be completed.
+        comparison cannot be completed. For executables that resolve_identity()
+        identified as Snaps, use snapd's publisher information and revision
+        assertion instead, and never return FAILED.
         """
+        with self._pending_snaps_lock:
+            snap_revision = self._pending_snaps.pop((filesystem_key, exe_path), None)
+        if self._snapd is not None and snap_revision is not None:
+            return _snap_verification(self._snapd, snap_revision, exe_path, identity)
+
         try:
             root_fd = self._roots.open_root(filesystem_key)
         except OSError:
@@ -142,4 +175,87 @@ def _verification_metadata(
         verification_status=status,
         signature_state=signature_state,
         signature_state_details=None,
+    )
+
+
+def _snap_metadata(
+    name: str,
+    publisher: str | None,
+    status: VerificationStatus,
+    signature_state: str,
+    signature_state_details: str | None = None,
+) -> ApplicationMetadata:
+    """Return complete metadata for a Snap executable."""
+    return ApplicationMetadata(
+        name=name,
+        creator=_get_creator(None, publisher),
+        verification_status=status,
+        signature_state=signature_state,
+        signature_state_details=signature_state_details,
+    )
+
+
+def _snap_identity(snapd: Snapd, revision: SnapRevision) -> ApplicationMetadata:
+    """Return the Snap's name from snapd, deferring verification.
+
+    Return terminal UNKNOWN metadata named after the instance when snapd
+    information is unavailable.
+    """
+    try:
+        name = snapd.snap_info(revision).name
+    except (SnapdUnavailable, SnapdResponseError):
+        return _snap_metadata(
+            revision.instance, None, VerificationStatus.UNKNOWN, "SnapInfoUnavailable"
+        )
+    return ApplicationMetadata(
+        name=name,
+        creator=None,
+        verification_status=None,
+        signature_state=None,
+        signature_state_details=None,
+    )
+
+
+def _snap_verification(
+    snapd: Snapd, revision: SnapRevision, exe_path: str, identity: ApplicationMetadata
+) -> ApplicationMetadata:
+    """Return identity completed with the Snap's publisher and revision assertion.
+
+    VERIFIED requires exe_path to still belong to the mounted revision, a Snap
+    Store revision whose one snap-revision assertion names the Snap's
+    publisher, and a publisher verified by the Snap Store.
+    """
+    if find_snap_revision(exe_path) != revision:
+        return _snap_metadata(
+            identity.name, None, VerificationStatus.UNKNOWN, "SnapInfoUnavailable"
+        )
+    if revision.is_local:
+        return _snap_metadata(identity.name, None, VerificationStatus.UNKNOWN, "SnapLocal")
+
+    try:
+        info = snapd.snap_info(revision)
+        if info.snap_id is None or info.publisher_id is None:
+            return _snap_metadata(
+                identity.name, None, VerificationStatus.UNKNOWN, "SnapInfoUnavailable"
+            )
+        developer_id = snapd.revision_developer_id(info.snap_id, revision)
+    except (SnapdUnavailable, SnapdResponseError):
+        return _snap_metadata(
+            identity.name, None, VerificationStatus.UNKNOWN, "SnapInfoUnavailable"
+        )
+
+    if developer_id != info.publisher_id:
+        return _snap_metadata(
+            identity.name, None, VerificationStatus.UNKNOWN, "SnapRevisionUnverified"
+        )
+    if info.publisher_validation != "verified":
+        return _snap_metadata(
+            identity.name,
+            info.publisher_name,
+            VerificationStatus.UNKNOWN,
+            "SnapPublisherNotVerified",
+            info.publisher_validation,
+        )
+    return _snap_metadata(
+        identity.name, info.publisher_name, VerificationStatus.VERIFIED, "SnapPublisherVerified"
     )

@@ -133,6 +133,7 @@ class AppInfo:
         cache_size: int = 2_000,
         silent: bool = True,
         verification_workers: int = _DEFAULT_VERIFICATION_WORKERS,
+        is_docker: bool = False,
     ) -> None:
         """Initialize AppInfo.
 
@@ -143,11 +144,12 @@ class AppInfo:
             silent: When False, raise on backend construction errors.
             verification_workers: Background threads used to run the
                 expensive, platform-specific verification step.
+            is_docker: When True, disable Snap support (Linux backend only).
         """
         self._cache_size = max(0, int(cache_size))
         self._silent = bool(silent)
         self._cache: OrderedDict[_CacheKey, ApplicationMetadata] = OrderedDict()
-        self._backend = self._select_backend(security_extensions_dir)
+        self._backend = self._select_backend(security_extensions_dir, is_docker=is_docker)
         self._lock = threading.Lock()
         self._inflight: set[_CacheKey] = set()
         self._logger = logging.getLogger(__name__)
@@ -165,7 +167,9 @@ class AppInfo:
         """Return True if a platform backend is available."""
         return self._backend is not None
 
-    def _select_backend(self, security_extensions_dir: Path) -> AppInfoBackend | None:
+    def _select_backend(
+        self, security_extensions_dir: Path, *, is_docker: bool
+    ) -> AppInfoBackend | None:
         """Select and construct the backend for the current OS.
 
         Returns:
@@ -188,7 +192,7 @@ class AppInfo:
             if system == "Linux":
                 from .appinfo_linux import LinuxAppInfoBackend
 
-                return LinuxAppInfoBackend()
+                return LinuxAppInfoBackend(is_snap_supported=not is_docker)
         except Exception:
             if not self._silent:
                 raise

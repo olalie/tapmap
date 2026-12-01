@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+import sys
 import threading
 from pathlib import Path
 
@@ -48,6 +49,29 @@ def test_select_backend_returns_none_on_unsupported_os(monkeypatch, tmp_path: Pa
 
     assert app_info._backend is None
     assert app_info.enabled is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Linux backend requires POSIX")
+@pytest.mark.parametrize(("is_docker", "is_snap_supported"), [(False, True), (True, False)])
+def test_linux_backend_supports_snaps_only_outside_docker(
+    monkeypatch, tmp_path: Path, is_docker: bool, is_snap_supported: bool
+) -> None:
+    """The Linux backend is created with Snap support on native Linux only."""
+    from tapmap.model.appinfo import appinfo_linux
+
+    options: list[dict[str, bool]] = []
+
+    def create_backend(**kwargs: bool) -> object:
+        """Record the backend options and return a stand-in backend."""
+        options.append(kwargs)
+        return object()
+
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr(appinfo_linux, "LinuxAppInfoBackend", create_backend)
+
+    AppInfo(tmp_path, is_docker=is_docker).close()
+
+    assert options == [{"is_snap_supported": is_snap_supported}]
 
 
 # --- AppInfo: disabled mode (no backend available) ---
@@ -207,7 +231,8 @@ class _FakeBackend:
 
 
 def _install_fake_backend(monkeypatch: pytest.MonkeyPatch, backend: _FakeBackend) -> None:
-    monkeypatch.setattr(AppInfo, "_select_backend", lambda self, path: backend)
+    """Make every AppInfo created in the test use backend."""
+    monkeypatch.setattr(AppInfo, "_select_backend", lambda self, path, **_options: backend)
 
 
 def test_lookup_defers_and_returns_pending_immediately(
