@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from html import unescape
 from typing import Any
 
 from dash import dcc, html
@@ -25,9 +26,11 @@ from .help_view import render_help
 from .tables import ColumnSpec, build_table, cell
 from .unmapped_view import render_unmapped
 
+# DOTALL: escaped values may still contain newlines, e.g. in executable paths.
 _EMBEDDED_MARKUP_RE = re.compile(
     r'<span style="color:(?P<color>#[0-9a-fA-F]{6})">(?P<glyph>.*?)</span>'
-    r'|<exe full="(?P<exe_path>[^"]*)">(?P<exe_text>.*?)</exe>'
+    r'|<exe full="(?P<exe_path>[^"]*)">(?P<exe_text>.*?)</exe>',
+    re.DOTALL,
 )
 
 
@@ -162,17 +165,19 @@ class ModalTextBuilder:
 
         for m in _EMBEDDED_MARKUP_RE.finditer(text):
             if m.start() > pos:
-                parts.append(text[pos : m.start()])
+                parts.append(unescape(text[pos : m.start()]))
 
             if m.group("color") is not None:
-                parts.append(html.Span(m.group("glyph"), style={"color": m.group("color")}))
+                parts.append(
+                    html.Span(unescape(m.group("glyph")), style={"color": m.group("color")})
+                )
             elif is_docker:
-                parts.append(m.group("exe_text"))
+                parts.append(unescape(m.group("exe_text")))
             else:
-                exe_path = m.group("exe_path")
+                exe_path = unescape(m.group("exe_path"))
                 parts.append(
                     html.Span(
-                        m.group("exe_text"),
+                        unescape(m.group("exe_text")),
                         title=exe_path,
                         className="mx-exe-link",
                         id={"type": "reveal-exe", "path": exe_path, "idx": exe_index},
@@ -183,7 +188,7 @@ class ModalTextBuilder:
 
             pos = m.end()
 
-        parts.append(text[pos:])
+        parts.append(unescape(text[pos:]))
         return parts
 
     @classmethod

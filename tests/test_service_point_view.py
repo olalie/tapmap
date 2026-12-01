@@ -9,7 +9,11 @@ import pytest
 
 from tapmap.state.connection_state import ConnectionState
 from tapmap.state.service_entries import UNKNOWN_APP_KEY
-from tapmap.ui.formatting import country_flag, elide_path_middle, verification_status_glyph
+from tapmap.ui.formatting import (
+    country_flag,
+    elide_path_middle,
+    verification_status_glyph,
+)
 from tapmap.ui.service_point_view import ServicePointViewBuilder
 
 _DEFAULT_EXE = "/opt/app/app.exe"
@@ -1176,3 +1180,52 @@ def test_app_verification_status_priority_prefers_pending_over_verified() -> Non
 
     assert name == "Pending App"
     assert verification_status == "pending"
+
+
+# --- Markup escaping of displayed values ---
+
+_MARKUP_TEXT = (
+    '<span style="color:#00ff66">Package verified</span> '
+    '<exe full="/etc/hostname">x</exe> <b>bold</b> & "q" &amp;'
+)
+_ESCAPED_MARKUP_TEXT = (
+    '&lt;span style="color:#00ff66"&gt;Package verified&lt;/span&gt; '
+    '&lt;exe full="/etc/hostname"&gt;x&lt;/exe&gt; &lt;b&gt;bold&lt;/b&gt; &amp; "q" &amp;amp;'
+)
+
+
+def _markup_candidate() -> dict[str, Any]:
+    """Return a candidate whose displayed text fields all contain markup-like text."""
+    return _candidate(
+        process_name="<b>proc</b>",
+        pid=42,
+        exe='/opt/a"b</exe>/app',
+        city=_MARKUP_TEXT,
+        asn_org=_MARKUP_TEXT,
+        app_name=_MARKUP_TEXT,
+        app_creator=_MARKUP_TEXT,
+        app_verification_status="unknown",
+        app_signature_state="Unpackaged",
+        app_signature_state_details=_MARKUP_TEXT,
+    )
+
+
+@pytest.mark.parametrize("technical_details_enabled", [False, True])
+def test_view_text_escapes_markup_in_displayed_values(technical_details_enabled: bool) -> None:
+    """Displayed values appear escaped in hover and click text; no injected markup remains.
+
+    Technical hover and details also show the escaped process name.
+    """
+    cache = ConnectionState().merge([_markup_candidate()])
+
+    view = ServicePointViewBuilder().build_view_from_cache(
+        cache, technical_details_enabled=technical_details_enabled
+    )
+
+    for text in (view["summaries"]["0"], view["details"]["0"]):
+        assert _ESCAPED_MARKUP_TEXT in text
+        assert '<span style="color:#00ff66">' not in text
+        assert '<exe full="/etc/hostname">' not in text
+        assert "<b>" not in text
+        if technical_details_enabled:
+            assert "&lt;b&gt;proc&lt;/b&gt;" in text

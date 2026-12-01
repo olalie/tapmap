@@ -6,6 +6,7 @@ from tapmap.ui.formatting import (
     PENDING_VERIFICATION_STATUS,
     display_verification_status,
     elide_path_middle,
+    escape_markup,
     humanize_camel_case,
     verification_status_color,
     verification_status_glyph,
@@ -203,3 +204,8 @@ def test_elide_path_middle_boundary_at_max_length() -> None:
 
     expected_collapsed = "C:\\Dir1\\Dir2\\...\\" + ("x" * (pad_len + 1)) + filename
     assert elide_path_middle(over_limit, max_length=max_length) == expected_collapsed
+
+
+def test_escape_markup_escapes_tags_and_ampersands_but_not_quotes() -> None:
+    """Verify markup escaping preserves quotes and literal entity-like text."""
+    assert escape_markup("<a href=\"x\"> & 'y' &amp;") == "&lt;a href=\"x\"&gt; &amp; 'y' &amp;amp;"

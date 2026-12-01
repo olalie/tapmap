@@ -16,6 +16,7 @@
 - Fixed incorrect Linux application identification and verification when observed processes use a different filesystem from TapMap.
 - Fixed Significant Connections from a previous session receiving verification results from the current session. Verification that had not completed when TapMap stopped is now shown as Unknown.
 - Fixed application information for sandboxed processes of Linux applications such as Firefox and Visual Studio Code.
+- Fixed incorrect display of application information and process names in map details and hover text, and of executable paths in map details, when they contain special characters.
 
 ### Documentation
 - Added instructions for persistent environment variables on Windows and Linux, covering both manual launch and automatic startup.

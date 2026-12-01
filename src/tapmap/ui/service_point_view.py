@@ -6,6 +6,7 @@ accumulated per-service cache owned by ConnectionState.
 
 from __future__ import annotations
 
+import html
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -15,6 +16,7 @@ from .formatting import (
     country_flag,
     display_verification_status,
     elide_path_middle,
+    escape_markup,
     humanize_camel_case,
     safe_str,
     verification_status_color,
@@ -171,10 +173,11 @@ class ServicePointViewBuilder:
         entries: list[dict[str, Any]],
         unique_orgs: list[str],
     ) -> str:
-        line1 = f"{place} ({service_count} services)" if service_count > 1 else place
+        place_text = escape_markup(place)
+        line1 = f"{place_text} ({service_count} services)" if service_count > 1 else place_text
 
         if len(unique_orgs) == 1:
-            line2 = unique_orgs[0]
+            line2 = escape_markup(unique_orgs[0])
         elif not unique_orgs:
             line2 = "Unknown network"
         else:
@@ -188,7 +191,7 @@ class ServicePointViewBuilder:
         if self.is_docker and self._has_only_placeholder_processes(unique_procs):
             procs_txt = "unavailable"
         else:
-            procs_txt = self.format_list_compact(unique_procs, max_items=2)
+            procs_txt = escape_markup(self.format_list_compact(unique_procs, max_items=2))
 
         line3 = f"Ports: {ports_txt} | Procs: {procs_txt}"
 
@@ -272,12 +275,15 @@ class ServicePointViewBuilder:
             self._pick_representative_app(entries)
         )
         app_extra = unique_app_count - 1
-        apps_value = app_name if app_extra <= 0 else f"{app_name} +{app_extra}"
+        app_text = escape_markup(app_name)
+        apps_value = app_text if app_extra <= 0 else f"{app_text} +{app_extra}"
 
         orgs = self._unique_network_orgs(app_entries)
-        org_value = orgs[0] if orgs else "Unknown network"
+        org_value = escape_markup(orgs[0]) if orgs else "Unknown network"
 
-        location_row = self._format_summary_row("Location:", country_flag(country_code), place)
+        location_row = self._format_summary_row(
+            "Location:", country_flag(country_code), escape_markup(place)
+        )
         operators_row = self._format_summary_row("Network operator:", "  ", org_value)
         apps_row = self._format_summary_row(
             "App:", f" {verification_status_glyph(app_verification_status)}", apps_value
@@ -297,7 +303,7 @@ class ServicePointViewBuilder:
         entries: list[dict[str, Any]],
     ) -> str:
         """Build the Non-Technical click-details panel: applications grouped by operator."""
-        location_block = f"Location: {country_flag(country_code)} {place}"
+        location_block = f"Location: {country_flag(country_code)} {escape_markup(place)}"
 
         by_org = self._group_by_org(entries)
         org_blocks: list[str] = []
@@ -305,7 +311,7 @@ class ServicePointViewBuilder:
             apps = self._unique_applications(by_org[org])
             if not apps:
                 continue
-            lines = [f"Network operator: {org}"]
+            lines = [f"Network operator: {escape_markup(org)}"]
             for app in apps:
                 bullet = verification_status_glyph(display_verification_status(app))
                 lines.append(f"    {bullet} {self._format_app_line(app)}")
@@ -360,10 +366,9 @@ class ServicePointViewBuilder:
         else:
             creator = app.get("app_creator") or "Unknown creator"
         color = verification_status_color(display_status)
-        verification_status_text = (
-            f'<span style="color:{color}">{self._verification_status_text(app)}</span>'
-        )
-        return f"{name} ({creator}, {verification_status_text})"
+        status_text = escape_markup(self._verification_status_text(app))
+        verification_status_text = f'<span style="color:{color}">{status_text}</span>'
+        return f"{escape_markup(name)} ({escape_markup(creator)}, {verification_status_text})"
 
     @staticmethod
     def _verification_status_text(app: dict[str, Any]) -> str:
@@ -421,7 +426,7 @@ class ServicePointViewBuilder:
         header = "\n".join(
             [
                 self._format_header_line("Coordinates:", f"lon={lon}  lat={lat}"),
-                self._format_header_line("Location:", place),
+                self._format_header_line("Location:", escape_markup(place)),
                 self._format_header_line("Services:", counts_value),
             ]
         )
@@ -534,7 +539,7 @@ class ServicePointViewBuilder:
     _PROC_LABEL_WIDTH = len("Executable:") + 2
 
     def _format_org_block(self, org: str, org_entries: list[dict[str, Any]]) -> str:
-        lines: list[str] = [org]
+        lines: list[str] = [escape_markup(org)]
 
         for e in org_entries:
             ip = safe_str(e.get("ip")) or "?"
@@ -544,7 +549,7 @@ class ServicePointViewBuilder:
             proto = self._safe_proto(e.get("proto"))
             addr = self._fmt_ip_port(ip, port)
 
-            lines.append(f"    {addr} ({proto})")
+            lines.append(f"    {escape_markup(addr)} ({proto})")
             lines.extend(self._format_process_blocks(e))
 
         return "\n".join(lines)
@@ -555,19 +560,19 @@ class ServicePointViewBuilder:
 
     @staticmethod
     def _display_exe(app: dict[str, Any]) -> str:
-        """Format the executable path for display.
+        """Return a markup-safe executable path for display.
 
-        Wrap the elided path in <exe full="..."> click-to-reveal markup only for
-        TapMap's own filesystem. Return "Unknown" when the executable path is
-        unavailable.
+        Include click-to-reveal markup only for TapMap's own filesystem.
+        Return "Unknown" when the executable path is unavailable.
         """
         exe = app.get("exe")
         if not isinstance(exe, str) or not exe:
             return "Unknown"
+        display_path = escape_markup(elide_path_middle(exe))
         if app.get("app_filesystem_key") is not None:
             # TapMap cannot reveal a path from another or unavailable filesystem.
-            return elide_path_middle(exe)
-        return f'<exe full="{exe}">{elide_path_middle(exe)}</exe>'
+            return display_path
+        return f'<exe full="{html.escape(exe)}">{display_path}</exe>'
 
     def _format_process_blocks(self, entry: dict[str, Any]) -> list[str]:
         """Build one Process:/App:/Executable: block per application at a connection."""
@@ -587,9 +592,13 @@ class ServicePointViewBuilder:
         for i, app in enumerate(items):
             if i > 0:
                 lines.append("")
-            lines.append(self._format_label("Process:", self._format_proc_names(app)))
             lines.append(
-                self._format_label("App:", app.get("app_name") or "Unknown application")
+                self._format_label("Process:", escape_markup(self._format_proc_names(app)))
+            )
+            lines.append(
+                self._format_label(
+                    "App:", escape_markup(app.get("app_name") or "Unknown application")
+                )
             )
             lines.append(self._format_label("Executable:", self._display_exe(app)))
 
