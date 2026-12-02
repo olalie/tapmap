@@ -504,14 +504,14 @@ def test_display_exe_wraps_resolved_path_with_full_path_attribute() -> None:
 
 
 @pytest.mark.parametrize("filesystem_key", ["2049:1234", "unavailable"])
-def test_display_exe_shows_plain_path_for_another_filesystem(filesystem_key: str) -> None:
-    """An executable in another or an unavailable filesystem keeps its path but gets no link."""
+def test_display_exe_other_filesystem(filesystem_key: str) -> None:
+    """An executable in another or an unavailable filesystem carries its full path but no link."""
     long_exe = "/var/lib/containers/app/rootfs/usr/local/lib/application/bin/application-server"
     result = ServicePointViewBuilder._display_exe(
         {"exe": long_exe, "app_filesystem_key": filesystem_key}
     )
 
-    assert result == elide_path_middle(long_exe)
+    assert result == f'<path full="{long_exe}">{elide_path_middle(long_exe)}</path>'
     assert "<exe" not in result
 
 
@@ -676,7 +676,7 @@ def test_format_process_blocks_keeps_the_same_path_in_different_filesystems_sepa
         "",
         "        Process:     curl (pid 101)",
         "        App:         curl",
-        "        Executable:  /usr/bin/curl",
+        '        Executable:  <path full="/usr/bin/curl">/usr/bin/curl</path>',
     ]
 
 

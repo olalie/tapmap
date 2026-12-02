@@ -106,18 +106,26 @@ def test_for_click_assigns_distinct_ids_to_multiple_exe_tags() -> None:
     ]
 
 
-def test_for_click_renders_exe_tag_as_plain_text_in_docker() -> None:
-    """In Docker, '<exe full=...>' markup renders as plain text, not a clickable span."""
+def test_for_click_docker_path_tooltip() -> None:
+    """In Docker, '<exe full=...>' markup renders as plain text with the full path as tooltip."""
     full_path = r"C:\Program Files\WindowsApps\...\MicrosoftStartFeedProvider.exe"
     detail = f'Executable:  <exe full="{full_path}">C:\\...\\Feed.exe</exe>'
     view = {"details": {"0": detail}}
 
     result = _builder().for_click(_click_data(), view, is_docker=True)
 
-    children = result.children
-    assert not any(isinstance(c, html.Span) for c in children)
-    assert "C:\\...\\Feed.exe" in children
-    assert not any(isinstance(c, str) and "<exe" in c for c in children)
+    spans = [c for c in result.children if not isinstance(c, str)]
+    assert [_props(s) for s in spans] == [{"children": "C:\\...\\Feed.exe", "title": full_path}]
+
+
+def test_for_click_decodes_text_after_the_last_markup() -> None:
+    """Escaped text following the last markup displays its original characters."""
+    detail = '<path full="/opt/app">/opt/app</path> AT&amp;amp;T &lt;b&gt;'
+    view = {"details": {"0": detail}}
+
+    result = _builder().for_click(_click_data(), view, is_docker=False)
+
+    assert result.children[-1] == " AT&amp;T <b>"
 
 
 def _find_kv_value(result: list, label: str) -> str | None:
@@ -242,6 +250,11 @@ def _render_details(
     return _builder().for_click(_click_data(), view, is_docker=is_docker).children
 
 
+def _props(component: Any) -> dict[str, Any]:
+    """Return the properties set on a Dash component."""
+    return component.to_plotly_json()["props"]
+
+
 def _displayed_text(children: list[Any]) -> str:
     """Return the text a user sees in rendered modal children."""
     return "".join(c if isinstance(c, str) else c.children for c in children)
@@ -271,15 +284,14 @@ def test_for_click_displays_values_exactly_without_injected_markup(
 
 @pytest.mark.parametrize("value", _DISPLAY_VALUES)
 def test_for_click_displays_values_exactly_for_another_filesystem(value: str) -> None:
-    """Technical details without any reveal markup display values and the path unchanged."""
+    """Technical details for another filesystem display values exactly and add only a tooltip."""
     exe = f"/opt/{value}/app"
 
     children = _render_details(value, exe, technical=True, is_docker=False, filesystem_key="2050:2")
 
-    assert all(isinstance(c, str) for c in children)
-    text = _displayed_text(children)
-    assert f"name {value}" in text
-    assert elide_path_middle(exe) in text
+    spans = [c for c in children if not isinstance(c, str)]
+    assert [_props(s) for s in spans] == [{"children": elide_path_middle(exe), "title": exe}]
+    assert f"name {value}" in _displayed_text(children)
 
 
 @pytest.mark.parametrize(
@@ -292,21 +304,23 @@ def test_for_click_displays_values_exactly_for_another_filesystem(value: str) ->
         "/opt/a\nb/app",
     ],
 )
-def test_for_click_reveal_link_keeps_the_exact_executable_path(exe: str) -> None:
-    """The reveal link targets, shows and describes the exact original path."""
-    children = _render_details("App", exe, technical=True, is_docker=False)
+@pytest.mark.parametrize(
+    ("is_docker", "filesystem_key", "is_revealable"),
+    [(False, None, True), (True, None, False), (False, "2050:2", False), (True, "2050:2", False)],
+)
+def test_for_click_executable_path_rendering(
+    exe: str, is_docker: bool, filesystem_key: str | None, is_revealable: bool
+) -> None:
+    """The shortened path has the exact full path as tooltip; only revealable paths are links."""
+    children = _render_details(
+        "App", exe, technical=True, is_docker=is_docker, filesystem_key=filesystem_key
+    )
 
-    links = [c for c in children if getattr(c, "className", None) == "mx-exe-link"]
-    assert len(links) == 1
-    assert links[0].id["path"] == exe
-    assert links[0].title == exe
-    assert links[0].children == elide_path_middle(exe)
-
-
-@pytest.mark.parametrize("exe", ['/opt/a"b</exe>&amp;/app', "/opt/a\nb/app"])
-def test_for_click_docker_shows_the_exact_executable_path_as_plain_text(exe: str) -> None:
-    """In Docker, a path with markup-like characters or a newline displays exactly, unlinked."""
-    children = _render_details("App", exe, technical=True, is_docker=True)
-
-    assert not any(getattr(c, "className", None) == "mx-exe-link" for c in children)
-    assert elide_path_middle(exe) in _displayed_text(children)
+    expected = {"children": elide_path_middle(exe), "title": exe}
+    if is_revealable:
+        expected |= {
+            "className": "mx-exe-link",
+            "id": {"type": "reveal-exe", "path": exe, "idx": 0},
+            "n_clicks": 0,
+        }
+    assert [_props(c) for c in children if not isinstance(c, str)] == [expected]

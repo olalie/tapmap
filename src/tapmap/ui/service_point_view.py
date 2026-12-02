@@ -560,19 +560,19 @@ class ServicePointViewBuilder:
 
     @staticmethod
     def _display_exe(app: dict[str, Any]) -> str:
-        """Return a markup-safe executable path for display.
+        """Return executable path markup or "Unknown" if unavailable.
 
-        Include click-to-reveal markup only for TapMap's own filesystem.
-        Return "Unknown" when the executable path is unavailable.
+        Include the full path and allow reveal only within TapMap's own filesystem.
         """
         exe = app.get("exe")
         if not isinstance(exe, str) or not exe:
             return "Unknown"
         display_path = escape_markup(elide_path_middle(exe))
+        full_path = html.escape(exe)
         if app.get("app_filesystem_key") is not None:
             # TapMap cannot reveal a path from another or unavailable filesystem.
-            return display_path
-        return f'<exe full="{html.escape(exe)}">{display_path}</exe>'
+            return f'<path full="{full_path}">{display_path}</path>'
+        return f'<exe full="{full_path}">{display_path}</exe>'
 
     def _format_process_blocks(self, entry: dict[str, Any]) -> list[str]:
         """Build one Process:/App:/Executable: block per application at a connection."""

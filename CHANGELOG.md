@@ -9,6 +9,7 @@
 - The default Docker configuration no longer uses the host PID namespace (`--pid host`). Process names for host processes remain available as an explicit option.
 - Linux application verification now compares the executable with its recorded package checksum, independently of configured APT repositories.
 - Linux application information is read directly from the package database instead of running `dpkg` commands, which makes it faster.
+- In map Technical Details, hovering over an executable path now shows the full path in Docker and for executables in other filesystems.
 
 ### Fixes
 - Reduced Docker image size by excluding release installers from the build context.
