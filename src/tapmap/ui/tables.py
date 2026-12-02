@@ -67,7 +67,7 @@ def kv_table(rows: Iterable[tuple[str, str]]) -> html.Table:
 
     colgroup = html.Colgroup(
         [
-            html.Col(style={"width": "180px"}),
+            html.Col(style={"width": "210px"}),
             html.Col(),
         ]
     )
