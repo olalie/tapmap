@@ -602,8 +602,9 @@ def test_revision_developer_id_rejects_unusable_responses(
         Snapd(socket_path=snapd_server.socket_path).revision_developer_id(FIREFOX_ID, FIREFOX)
 
 
-# Unprivileged snapd connection (Linux only: the socket path is held with O_PATH)
+# Unprivileged snapd connection
 
+# Linux only: O_PATH descriptors.
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="requires O_PATH")
 
 
@@ -1038,6 +1039,7 @@ def test_cached_verified_snap_is_not_reused_for_another_filesystem(
     assert snapd_server.requests == ["/v2/snaps/firefox", _assertion_path(FIREFOX_ID, "8754")]
 
 
+@linux_only
 def test_cached_verified_snap_is_not_reused_for_a_process_running_another_file(
     snapd_server: FakeSnapd, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

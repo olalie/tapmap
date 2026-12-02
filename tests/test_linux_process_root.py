@@ -16,7 +16,7 @@ from tapmap.model.appinfo.linux_package_info import ChecksumResult
 from tapmap.model.appinfo.linux_process_root import UNAVAILABLE_FILESYSTEM, ProcessRoots
 
 pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="process roots use POSIX directory file descriptors"
+    sys.platform != "linux", reason="process roots use Linux O_PATH descriptors and /proc"
 )
 
 
@@ -87,8 +87,7 @@ def test_own_and_unspecified_processes_use_tapmap_own_filesystem() -> None:
     """TapMap's own process and a missing pid map to TapMap's own filesystem."""
     roots = ProcessRoots()
 
-    if sys.platform == "linux":
-        assert roots.filesystem_key(os.getpid()) is None
+    assert roots.filesystem_key(os.getpid()) is None
     assert roots.filesystem_key(None) is None
 
 
