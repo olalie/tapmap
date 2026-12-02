@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from tapmap.model.appinfo import linux_process_root
+from tapmap.model.appinfo import linux_package_info, linux_process_root
+from tapmap.model.appinfo.app_info import AppInfo
+from tapmap.model.appinfo.linux_package_info import ChecksumResult
 from tapmap.model.appinfo.linux_process_root import UNAVAILABLE_FILESYSTEM, ProcessRoots
 
 pytestmark = pytest.mark.skipif(
@@ -278,3 +281,121 @@ def test_uninspectable_procfs_leaves_foreign_roots_unchanged(
     key = roots.filesystem_key(101)
 
     assert _marker(roots.open_root(key)) == b"container"
+
+
+# Reference filesystem tests for Docker with the host PID namespace.
+
+_REFERENCE_PID = 1
+
+
+@pytest.fixture
+def host(proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Emulate PID 1's filesystem with a /proc and an executable at /usr/bin/app."""
+    root = _filesystem(tmp_path, "host", b"host")
+    (root / "proc").mkdir()
+    (root / "usr" / "bin").mkdir(parents=True)
+    (root / "usr" / "bin" / "app").write_bytes(b"host app")
+    _start_process(proc_dir, _REFERENCE_PID, root)
+    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
+    # The kernel reports the executable path as seen in the host filesystem.
+    monkeypatch.setattr(linux_process_root.os, "readlink", lambda _path: "/usr/bin/app")
+    return root
+
+
+def _start_sandbox(proc_dir: Path, tmp_path: Path, pid: int, executable: Path) -> None:
+    """Emulate a sandboxed process running an executable in a procfs root."""
+    sandbox = tmp_path / f"sandbox-{pid}"
+    sandbox.mkdir()
+    _start_process(proc_dir, pid, sandbox)
+    _run_executable(proc_dir, pid, executable)
+
+
+def test_sandbox_running_the_reference_file_uses_the_reference_filesystem(
+    proc_dir: Path, host: Path, tmp_path: Path
+) -> None:
+    """A sandboxed process running the reference filesystem's file gets that filesystem."""
+    _start_sandbox(proc_dir, tmp_path, 101, host / "usr" / "bin" / "app")
+    roots = ProcessRoots(reference_pid=_REFERENCE_PID)
+
+    key = roots.filesystem_key(101)
+
+    assert key is not None and key != UNAVAILABLE_FILESYSTEM
+    assert _marker(roots.open_root(key)) == b"host"
+
+
+def test_sandbox_running_another_file_at_the_same_path_is_unavailable(
+    proc_dir: Path, host: Path, tmp_path: Path
+) -> None:
+    """A different executable at the same path cannot inherit the host filesystem key."""
+    container = _filesystem(tmp_path, "container", b"container")
+    (container / "usr" / "bin").mkdir(parents=True)
+    (container / "usr" / "bin" / "app").write_bytes(b"container app")
+    _start_sandbox(proc_dir, tmp_path, 101, container / "usr" / "bin" / "app")
+
+    assert ProcessRoots(reference_pid=_REFERENCE_PID).filesystem_key(101) == UNAVAILABLE_FILESYSTEM
+
+
+def test_sandbox_uses_tapmap_own_filesystem_when_it_is_the_reference(
+    proc_dir: Path, host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When PID 1 shares TapMap's root, as in default Docker, the result is TapMap's own."""
+    monkeypatch.setattr(linux_process_root, "_OWN_ROOT", str(host))
+    _start_sandbox(proc_dir, tmp_path, 101, host / "usr" / "bin" / "app")
+
+    assert ProcessRoots(reference_pid=_REFERENCE_PID).filesystem_key(101) is None
+
+
+def test_unreadable_reference_leaves_sandbox_roots_unchanged(
+    proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a readable reference filesystem, a sandbox root is an ordinary foreign root."""
+    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
+    executable = tmp_path / "app"
+    executable.write_bytes(b"app")
+    _start_sandbox(proc_dir, tmp_path, 101, executable)
+    roots = ProcessRoots(reference_pid=_REFERENCE_PID)
+
+    key = roots.filesystem_key(101)
+
+    assert key is not None and key != UNAVAILABLE_FILESYSTEM
+    fd = roots.open_root(key)
+    try:
+        assert os.path.samestat(os.fstat(fd), os.stat(tmp_path / "sandbox-101"))
+    finally:
+        os.close(fd)
+
+
+def test_sandbox_running_another_file_does_not_inherit_a_cached_verified_identity(
+    proc_dir: Path, host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached Verified host application is not reused for a different file at its path."""
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr(linux_package_info, "find_owning_package", lambda root_fd, path: "app")
+    monkeypatch.setattr(linux_package_info, "find_desktop_name", lambda root_fd, package: "App")
+    monkeypatch.setattr(linux_package_info, "find_creator", lambda root_fd, package: "Vendor")
+    monkeypatch.setattr(
+        linux_package_info,
+        "check_executable_checksum",
+        lambda root_fd, package, path: ChecksumResult.MATCH,
+    )
+    container = _filesystem(tmp_path, "container", b"container")
+    (container / "usr" / "bin").mkdir(parents=True)
+    (container / "usr" / "bin" / "app").write_bytes(b"container app")
+    _start_sandbox(proc_dir, tmp_path, 101, host / "usr" / "bin" / "app")
+    _start_sandbox(proc_dir, tmp_path, 102, container / "usr" / "bin" / "app")
+    app_info = AppInfo(tmp_path, is_docker=True)
+    genuine = [{"exe": "/usr/bin/app", "pid": 101}]
+    sandboxed = [{"exe": "/usr/bin/app", "pid": 102}]
+    try:
+        deadline_s = time.monotonic() + 5
+        while genuine[0].get("app_verification_status") is None and time.monotonic() < deadline_s:
+            app_info.enrich(genuine)
+            time.sleep(0.01)
+        app_info.enrich(sandboxed)
+    finally:
+        app_info.close()
+
+    assert genuine[0]["app_filesystem_key"] not in (None, UNAVAILABLE_FILESYSTEM)
+    assert (genuine[0]["app_name"], genuine[0]["app_verification_status"]) == ("App", "verified")
+    assert sandboxed[0]["app_filesystem_key"] == UNAVAILABLE_FILESYSTEM
+    assert (sandboxed[0]["app_name"], sandboxed[0]["app_verification_status"]) == ("app", "unknown")

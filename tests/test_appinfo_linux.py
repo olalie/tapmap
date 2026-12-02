@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tapmap.model.appinfo import VerificationStatus
+from tapmap.model.appinfo import VerificationStatus, appinfo_linux
 from tapmap.model.appinfo import linux_package_info as pkg_info
 from tapmap.model.appinfo.app_info import ApplicationMetadata
 from tapmap.model.appinfo.appinfo_linux import LinuxAppInfoBackend, _get_best_app_name
@@ -353,3 +353,22 @@ def test_uncertain_package_ownership_is_unknown(monkeypatch: pytest.MonkeyPatch)
     assert identity.signature_state is None
     assert metadata.verification_status == VerificationStatus.UNKNOWN
     assert metadata.signature_state == "PackageChecksumUnavailable"
+
+
+def test_backend_matches_sandboxed_processes_against_the_reference_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The backend's process filesystem registry uses the given reference process."""
+    references: list[int | None] = []
+
+    def process_roots(reference_pid: int | None = None) -> object:
+        """Record the reference process and return a stand-in registry."""
+        references.append(reference_pid)
+        return object()
+
+    monkeypatch.setattr(appinfo_linux, "ProcessRoots", process_roots)
+
+    LinuxAppInfoBackend(reference_pid=1)
+    LinuxAppInfoBackend()
+
+    assert references == [1, None]

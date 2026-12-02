@@ -48,13 +48,18 @@ class LinuxAppInfoBackend:
     TapMap's filesystem from snapd instead.
     """
 
-    def __init__(self, *, is_snap_supported: bool = False) -> None:
+    def __init__(
+        self, *, is_snap_supported: bool = False, reference_pid: int | None = None
+    ) -> None:
         """Create a Linux backend with optional Snap support.
+
+        Match sandboxed processes against the filesystem of reference_pid, or
+        TapMap's own filesystem when reference_pid is None.
 
         Raises:
             OSError: If TapMap's own root cannot be read.
         """
-        self._roots = ProcessRoots()
+        self._roots = ProcessRoots(reference_pid)
         self._snapd = Snapd() if is_snap_supported else None
         # Snap identities awaiting verification, by (filesystem key, executable path).
         self._pending_snaps: dict[tuple[str | None, str], SnapRevision] = {}
@@ -65,7 +70,7 @@ class LinuxAppInfoBackend:
 
         Return None for TapMap's own filesystem or when pid is None, and
         linux_process_root.UNAVAILABLE_FILESYSTEM when pid's root cannot be read.
-        For sandboxed processes, use TapMap's own filesystem when the executable
+        For sandboxed processes, use the reference filesystem when the executable
         is the same file.
         """
         return self._roots.filesystem_key(pid)

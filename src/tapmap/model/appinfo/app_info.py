@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 _DEFAULT_VERIFICATION_WORKERS = 2
+# In Docker, PID 1 is the host's init with the host PID namespace, otherwise the container's.
+_DOCKER_REFERENCE_PID = 1
 
 # (filesystem key, normcased executable path)
 _CacheKey = tuple[str | None, str]
@@ -192,7 +194,10 @@ class AppInfo:
             if system == "Linux":
                 from .appinfo_linux import LinuxAppInfoBackend
 
-                return LinuxAppInfoBackend(is_snap_supported=not is_docker)
+                return LinuxAppInfoBackend(
+                    is_snap_supported=not is_docker,
+                    reference_pid=_DOCKER_REFERENCE_PID if is_docker else None,
+                )
         except Exception:
             if not self._silent:
                 raise

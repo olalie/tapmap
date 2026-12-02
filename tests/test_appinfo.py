@@ -7,6 +7,7 @@ import platform
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -52,16 +53,27 @@ def test_select_backend_returns_none_on_unsupported_os(monkeypatch, tmp_path: Pa
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the Linux backend requires POSIX")
-@pytest.mark.parametrize(("is_docker", "is_snap_supported"), [(False, True), (True, False)])
-def test_linux_backend_supports_snaps_only_outside_docker(
-    monkeypatch, tmp_path: Path, is_docker: bool, is_snap_supported: bool
+@pytest.mark.parametrize(
+    ("is_docker", "expected_options"),
+    [
+        (False, {"is_snap_supported": True, "reference_pid": None}),
+        (True, {"is_snap_supported": False, "reference_pid": 1}),
+    ],
+)
+def test_linux_backend_options_for_native_and_docker(
+    monkeypatch, tmp_path: Path, is_docker: bool, expected_options: dict[str, Any]
 ) -> None:
-    """The Linux backend is created with Snap support on native Linux only."""
+    """The Linux backend's Snap support and sandbox reference depend on Docker.
+
+    Natively, Snap support is on and sandboxed processes are matched against
+    TapMap's filesystem. In Docker, Snap support is off and they are matched
+    against PID 1's filesystem.
+    """
     from tapmap.model.appinfo import appinfo_linux
 
-    options: list[dict[str, bool]] = []
+    options: list[dict[str, Any]] = []
 
-    def create_backend(**kwargs: bool) -> object:
+    def create_backend(**kwargs: Any) -> object:
         """Record the backend options and return a stand-in backend."""
         options.append(kwargs)
         return object()
@@ -71,7 +83,7 @@ def test_linux_backend_supports_snaps_only_outside_docker(
 
     AppInfo(tmp_path, is_docker=is_docker).close()
 
-    assert options == [{"is_snap_supported": is_snap_supported}]
+    assert options == [expected_options]
 
 
 # --- AppInfo: disabled mode (no backend available) ---
