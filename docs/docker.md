@@ -234,11 +234,13 @@ Behavior may vary across systems.
 
 These options significantly reduce isolation between the container and the host. Treat this configuration as granting root-level access to the host. Use it only on systems you control.
 
+For Snap applications, TapMap establishes a connection to the host's snapd using a short-lived helper process running as the unprivileged user `nobody`. TapMap sends read-only requests over this connection, which snapd treats as coming from an unprivileged user. On a standard Ubuntu host, snapd requires administrator authentication for administrative operations such as installing or removing snaps. The host's snapd and polkit configuration can differ.
+
 ### Application information
 
 Application information requires process information. In the default configuration, it is available only for processes inside the TapMap container.
 
-With the process information options above, TapMap can identify and verify host applications using the host's package database and executable files, as when TapMap runs directly on the host. Snap-specific application identification and verification are not supported in Docker. See [Application Information](application-information.md#linux).
+With the process information options above, TapMap can identify and verify host applications using the host's package database and executable files, as when TapMap runs directly on the host. For Snap applications, TapMap reads the information from the host's snapd. See [Application Information](application-information.md#linux).
 
 ## Updating the Docker image
 

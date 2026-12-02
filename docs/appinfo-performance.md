@@ -198,7 +198,7 @@ These measurements describe the current Linux implementation on one system. They
 On Linux, identity resolution runs synchronously during a poll, once for each combination of executable and filesystem not yet in the AppInfo cache:
 
 - **Debian/Ubuntu packages**: TapMap searches the package database of the process's filesystem for the package that owns the executable, then reads the package's metadata and desktop entries. An executable that no package owns requires a search of the whole database.
-- **Snap applications**: TapMap checks the mounted Snap revision and requests the Snap's metadata from snapd.
+- **Snap applications**: TapMap checks that the process runs the executable from a mounted Snap revision and requests the Snap's metadata from snapd.
 
 Verification runs in two background worker threads, outside the synchronous polling path. It can still compete with polling for CPU and disk:
 
@@ -248,7 +248,7 @@ TapMap's polling loop was run from an empty AppInfo cache at the normal 5-second
 
 Completed verification results are added to TapMap's state during the next poll. They can therefore appear up to one poll interval after verification completes. When results became visible in the UI was not measured.
 
-| | Native | Docker, extended process identification |
+| | Native | Docker with the process information options |
 |---|---|---|
 | Identity lookups in the first poll | 4 | 10–11 |
 | AppInfo enrichment, first poll | 248–297 ms | 1.59–1.81 s |
@@ -262,7 +262,9 @@ The native workload included Visual Studio Code (Debian package), a command-line
 
 With a populated AppInfo cache, AppInfo added about 1 ms or less to a poll. The remaining poll time was mainly spent collecting connections.
 
-The first poll took longer in Docker with extended process identification. In the measured configuration, more executables were identified, including system services, and identity resolution took longer per executable. Which host processes and filesystems TapMap can access depends on the host and container configuration. Because Snap-specific identification is not supported in Docker, Snap executables are looked up like other executables in the Debian/Ubuntu package database of the process's filesystem. Normally no package owns them, and the same result applies when that filesystem has no package database: the application is named after the executable file and shown as Unknown. If the process's filesystem cannot be read, the result is also Unknown and no lookup takes place.
+The first poll took longer in Docker with the process information options. In the measured configuration, more executables were identified, including system services, and identity resolution took longer per executable. Which host processes and filesystems TapMap can access depends on the host and container configuration. These measurements were made before TapMap identified Snap applications in Docker, when Snap executables were looked up in the package database like other executables. TapMap now reads their information from the host's snapd. In Docker, each snapd request starts a short-lived helper process, which took about 50 ms on the test system. In three later runs on the same system, the first poll in this configuration took 1.41–1.43 seconds with 10 identity lookups, and later polls were unchanged.
+
+After these measurements, TapMap began checking on every poll that each observed process runs the file at its executable path. In three further runs per configuration on the same system, this added about 1–3 ms of AppInfo time per poll with a populated cache, natively and in Docker with the process information options. The first poll and verification completion times were within the variation between runs.
 
 In the default Docker configuration, TapMap cannot see host processes. Their connections reach AppInfo without an executable and are not looked up, so AppInfo only processes executables inside the TapMap container. This configuration was not measured separately.
 

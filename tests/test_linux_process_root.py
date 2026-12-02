@@ -6,6 +6,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,10 +22,23 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def proc_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point /proc/<pid>/root lookups at <tmp>/proc/<pid>/root."""
+    """Point /proc/<pid>/root and /proc/<pid>/exe lookups at <tmp>/proc/<pid>/.
+
+    Report an emulated executable link's path from the exe-path file beside it.
+    """
     directory = tmp_path / "proc"
     directory.mkdir()
     monkeypatch.setattr(linux_process_root, "_PROC_ROOT_TEMPLATE", f"{directory}/{{pid}}/root")
+    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{directory}/{{pid}}/exe")
+    real_readlink = os.readlink
+
+    def readlink(path: str, *args: Any, **kwargs: Any) -> str:
+        reported_path = Path(f"{path}-path")
+        if args or kwargs or not reported_path.is_file():
+            return real_readlink(path, *args, **kwargs)
+        return reported_path.read_text()
+
+    monkeypatch.setattr(os, "readlink", readlink)
     return directory
 
 
@@ -36,15 +50,28 @@ def _filesystem(tmp_path: Path, name: str, marker: bytes) -> Path:
     return root
 
 
-def _start_process(proc_dir: Path, pid: int, root: Path) -> None:
-    """Emulate process pid running in root."""
-    (proc_dir / str(pid)).mkdir(exist_ok=True)
-    (proc_dir / str(pid) / "root").symlink_to(root)
+def _start_process(
+    proc_dir: Path, pid: int, root: Path, executable: Path | None = None, path: str | None = None
+) -> None:
+    """Emulate process pid in root running executable, reported at path.
+
+    By default run the file at /app in root. path defaults to executable.
+    """
+    if executable is None:
+        executable = root / "app"
+        executable.touch()
+        path = "/app"
+    process = proc_dir / str(pid)
+    process.mkdir(exist_ok=True)
+    (process / "root").symlink_to(root)
+    (process / "exe").symlink_to(executable)
+    (process / "exe-path").write_text(path or str(executable))
 
 
 def _exit_process(proc_dir: Path, pid: int) -> None:
     """Emulate process pid exiting."""
-    (proc_dir / str(pid) / "root").unlink()
+    for name in ("root", "exe", "exe-path"):
+        (proc_dir / str(pid) / name).unlink()
 
 
 def _marker(fd: int) -> bytes:
@@ -187,17 +214,11 @@ def test_only_the_most_recent_pids_of_a_filesystem_are_remembered(
 
 @pytest.fixture
 def procfs(proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Treat tmp_path as TapMap's procfs and point /proc/<pid>/exe at <tmp>/proc/<pid>/exe."""
+    """Treat tmp_path as TapMap's procfs."""
     monkeypatch.setattr(linux_process_root, "_PROC_DIR", str(tmp_path))
-    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
     sandbox = tmp_path / "fdinfo"
     sandbox.mkdir()
     return sandbox
-
-
-def _run_executable(proc_dir: Path, pid: int, executable: Path) -> None:
-    """Emulate process pid running executable."""
-    (proc_dir / str(pid) / "exe").symlink_to(executable)
 
 
 def test_procfs_root_running_the_file_at_its_path_uses_tapmap_own_filesystem(
@@ -206,24 +227,20 @@ def test_procfs_root_running_the_file_at_its_path_uses_tapmap_own_filesystem(
     """A sandboxed process running the file at its executable path uses TapMap's filesystem."""
     executable = tmp_path / "firefox"
     executable.write_bytes(b"firefox")
-    _start_process(proc_dir, 101, procfs)
-    _run_executable(proc_dir, 101, executable)
+    _start_process(proc_dir, 101, procfs, executable)
 
     assert ProcessRoots().filesystem_key(101) is None
 
 
 def test_procfs_root_running_another_file_is_unavailable(
-    proc_dir: Path, procfs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    proc_dir: Path, procfs: Path, tmp_path: Path
 ) -> None:
     """A sandboxed process whose executable differs from the file at its path is unavailable."""
     executed = tmp_path / "executed-firefox"
     executed.write_bytes(b"executed firefox")
     at_path = tmp_path / "firefox"
     at_path.write_bytes(b"host firefox")
-    _start_process(proc_dir, 101, procfs)
-    _run_executable(proc_dir, 101, executed)
-    # The kernel reports the executable path, which TapMap resolves in its own filesystem.
-    monkeypatch.setattr(linux_process_root.os, "readlink", lambda _path: str(at_path))
+    _start_process(proc_dir, 101, procfs, executed, str(at_path))
 
     assert ProcessRoots().filesystem_key(101) == UNAVAILABLE_FILESYSTEM
 
@@ -231,20 +248,22 @@ def test_procfs_root_running_another_file_is_unavailable(
 def test_procfs_root_with_missing_executable_is_unavailable(proc_dir: Path, procfs: Path) -> None:
     """A sandboxed process without an executable link is unavailable."""
     _start_process(proc_dir, 101, procfs)
+    (proc_dir / "101" / "exe").unlink()
 
     assert ProcessRoots().filesystem_key(101) == UNAVAILABLE_FILESYSTEM
 
 
 def test_root_outside_procfs_keeps_its_filesystem_even_for_the_same_executable(
-    proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    proc_dir: Path, tmp_path: Path
 ) -> None:
     """A foreign root running a file shared with TapMap's filesystem keeps its own key."""
-    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
     container = _filesystem(tmp_path, "container", b"container")
     executable = tmp_path / "firefox"
     executable.write_bytes(b"firefox")
-    _start_process(proc_dir, 101, container)
-    _run_executable(proc_dir, 101, executable)
+    shared = container / str(executable).lstrip("/")
+    shared.parent.mkdir(parents=True)
+    os.link(executable, shared)
+    _start_process(proc_dir, 101, container, executable)
     roots = ProcessRoots()
 
     key = roots.filesystem_key(101)
@@ -283,6 +302,95 @@ def test_uninspectable_procfs_leaves_foreign_roots_unchanged(
     assert _marker(roots.open_root(key)) == b"container"
 
 
+def test_process_running_another_file_than_tapmap_sees_at_its_path_is_unavailable(
+    proc_dir: Path, tmp_path: Path
+) -> None:
+    """A process in TapMap's root counts only when it runs the file TapMap sees at its path."""
+    at_path = tmp_path / "app"
+    at_path.write_bytes(b"app")
+    executed = tmp_path / "executed-app"
+    executed.write_bytes(b"executed app")
+    _start_process(proc_dir, 101, Path("/"), at_path)
+    _start_process(proc_dir, 102, Path("/"), executed, str(at_path))
+    roots = ProcessRoots()
+
+    assert roots.filesystem_key(101) is None
+    assert roots.filesystem_key(102) == UNAVAILABLE_FILESYSTEM
+
+
+def test_foreign_process_running_another_file_than_at_its_path_is_unavailable(
+    proc_dir: Path, tmp_path: Path
+) -> None:
+    """A process in a foreign root counts only when it runs the file at its path there."""
+    container = _filesystem(tmp_path, "container", b"container")
+    executed = tmp_path / "executed-app"
+    executed.write_bytes(b"executed app")
+    _start_process(proc_dir, 101, container)
+    _start_process(proc_dir, 102, container, executed, "/app")
+    roots = ProcessRoots()
+
+    assert roots.filesystem_key(101) not in (None, UNAVAILABLE_FILESYSTEM)
+    assert roots.filesystem_key(102) == UNAVAILABLE_FILESYSTEM
+
+
+def test_deleted_executable_is_unavailable(proc_dir: Path, tmp_path: Path) -> None:
+    """A process whose executable was deleted no longer runs a file at its path."""
+    executable = tmp_path / "app"
+    executable.write_bytes(b"app")
+    _start_process(proc_dir, 101, Path("/"), executable, f"{executable} (deleted)")
+
+    assert ProcessRoots().filesystem_key(101) == UNAVAILABLE_FILESYSTEM
+
+
+def _verified_app_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report every executable as owned by a verified package named App."""
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr(linux_package_info, "find_owning_package", lambda root_fd, path: "app")
+    monkeypatch.setattr(linux_package_info, "find_desktop_name", lambda root_fd, package: "App")
+    monkeypatch.setattr(linux_package_info, "find_creator", lambda root_fd, package: "Vendor")
+    monkeypatch.setattr(
+        linux_package_info,
+        "check_executable_checksum",
+        lambda root_fd, package, path: ChecksumResult.MATCH,
+    )
+
+
+def _enrich_until_verification_complete(
+    app_info: AppInfo, connections: list[dict[str, Any]]
+) -> None:
+    """Enrich connections until the first has a verification status."""
+    deadline_s = time.monotonic() + 5
+    while connections[0].get("app_verification_status") is None and time.monotonic() < deadline_s:
+        app_info.enrich(connections)
+        time.sleep(0.01)
+
+
+def test_process_running_another_file_does_not_inherit_a_cached_verified_identity(
+    proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached Verified application is not reused for a process running another file."""
+    _verified_app_packages(monkeypatch)
+    at_path = tmp_path / "app"
+    at_path.write_bytes(b"app")
+    executed = tmp_path / "executed-app"
+    executed.write_bytes(b"executed app")
+    _start_process(proc_dir, 101, Path("/"), at_path)
+    _start_process(proc_dir, 102, Path("/"), executed, str(at_path))
+    app_info = AppInfo(tmp_path)
+    genuine = [{"exe": str(at_path), "pid": 101}]
+    other = [{"exe": str(at_path), "pid": 102}]
+    try:
+        _enrich_until_verification_complete(app_info, genuine)
+        app_info.enrich(other)
+    finally:
+        app_info.close()
+
+    assert genuine[0]["app_filesystem_key"] is None
+    assert (genuine[0]["app_name"], genuine[0]["app_verification_status"]) == ("App", "verified")
+    assert other[0]["app_filesystem_key"] == UNAVAILABLE_FILESYSTEM
+    assert (other[0]["app_name"], other[0]["app_verification_status"]) == ("app", "unknown")
+
+
 # Reference filesystem tests for Docker with the host PID namespace.
 
 _REFERENCE_PID = 1
@@ -296,7 +404,6 @@ def host(proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     (root / "usr" / "bin").mkdir(parents=True)
     (root / "usr" / "bin" / "app").write_bytes(b"host app")
     _start_process(proc_dir, _REFERENCE_PID, root)
-    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
     # The kernel reports the executable path as seen in the host filesystem.
     monkeypatch.setattr(linux_process_root.os, "readlink", lambda _path: "/usr/bin/app")
     return root
@@ -306,8 +413,7 @@ def _start_sandbox(proc_dir: Path, tmp_path: Path, pid: int, executable: Path) -
     """Emulate a sandboxed process running an executable in a procfs root."""
     sandbox = tmp_path / f"sandbox-{pid}"
     sandbox.mkdir()
-    _start_process(proc_dir, pid, sandbox)
-    _run_executable(proc_dir, pid, executable)
+    _start_process(proc_dir, pid, sandbox, executable)
 
 
 def test_sandbox_running_the_reference_file_uses_the_reference_filesystem(
@@ -346,13 +452,12 @@ def test_sandbox_uses_tapmap_own_filesystem_when_it_is_the_reference(
 
 
 def test_unreadable_reference_leaves_sandbox_roots_unchanged(
-    proc_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    proc_dir: Path, tmp_path: Path
 ) -> None:
     """Without a readable reference filesystem, a sandbox root is an ordinary foreign root."""
-    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
-    executable = tmp_path / "app"
-    executable.write_bytes(b"app")
-    _start_sandbox(proc_dir, tmp_path, 101, executable)
+    sandbox = tmp_path / "sandbox-101"
+    sandbox.mkdir()
+    _start_process(proc_dir, 101, sandbox)
     roots = ProcessRoots(reference_pid=_REFERENCE_PID)
 
     key = roots.filesystem_key(101)
@@ -369,15 +474,7 @@ def test_sandbox_running_another_file_does_not_inherit_a_cached_verified_identit
     proc_dir: Path, host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A cached Verified host application is not reused for a different file at its path."""
-    monkeypatch.setattr("platform.system", lambda: "Linux")
-    monkeypatch.setattr(linux_package_info, "find_owning_package", lambda root_fd, path: "app")
-    monkeypatch.setattr(linux_package_info, "find_desktop_name", lambda root_fd, package: "App")
-    monkeypatch.setattr(linux_package_info, "find_creator", lambda root_fd, package: "Vendor")
-    monkeypatch.setattr(
-        linux_package_info,
-        "check_executable_checksum",
-        lambda root_fd, package, path: ChecksumResult.MATCH,
-    )
+    _verified_app_packages(monkeypatch)
     container = _filesystem(tmp_path, "container", b"container")
     (container / "usr" / "bin").mkdir(parents=True)
     (container / "usr" / "bin" / "app").write_bytes(b"container app")
@@ -387,10 +484,7 @@ def test_sandbox_running_another_file_does_not_inherit_a_cached_verified_identit
     genuine = [{"exe": "/usr/bin/app", "pid": 101}]
     sandboxed = [{"exe": "/usr/bin/app", "pid": 102}]
     try:
-        deadline_s = time.monotonic() + 5
-        while genuine[0].get("app_verification_status") is None and time.monotonic() < deadline_s:
-            app_info.enrich(genuine)
-            time.sleep(0.01)
+        _enrich_until_verification_complete(app_info, genuine)
         app_info.enrich(sandboxed)
     finally:
         app_info.close()
@@ -399,3 +493,90 @@ def test_sandbox_running_another_file_does_not_inherit_a_cached_verified_identit
     assert (genuine[0]["app_name"], genuine[0]["app_verification_status"]) == ("App", "verified")
     assert sandboxed[0]["app_filesystem_key"] == UNAVAILABLE_FILESYSTEM
     assert (sandboxed[0]["app_name"], sandboxed[0]["app_verification_status"]) == ("app", "unknown")
+
+
+def _use_real_procfs(host: Path) -> None:
+    """Give the emulated host the real procfs, so temporary roots are not sandboxes."""
+    (host / "proc").rmdir()
+    (host / "proc").symlink_to("/proc")
+
+
+def test_process_in_the_reference_root_must_run_the_reference_file(
+    proc_dir: Path, host: Path, tmp_path: Path
+) -> None:
+    """A process sharing the reference root counts only when it runs the reference's file."""
+    executed = tmp_path / "executed-app"
+    executed.write_bytes(b"executed app")
+    _start_process(proc_dir, 101, host, host / "usr" / "bin" / "app")
+    _start_process(proc_dir, 102, host, executed)
+    _use_real_procfs(host)
+    roots = ProcessRoots(reference_pid=_REFERENCE_PID)
+
+    key = roots.filesystem_key(101)
+
+    assert key not in (None, UNAVAILABLE_FILESYSTEM)
+    assert _marker(roots.open_root(key)) == b"host"
+    assert roots.filesystem_key(102) == UNAVAILABLE_FILESYSTEM
+
+
+def test_running_files_are_compared_in_tapmap_own_or_the_reference_view(
+    proc_dir: Path, host: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Processes sharing TapMap's or the reference root are checked in that root, not their own."""
+    comparison_roots: dict[int, str] = {}
+    monkeypatch.setattr(
+        linux_process_root,
+        "_runs_file_at_path",
+        lambda pid, root: comparison_roots.setdefault(pid, root) is not None,
+    )
+    _start_process(proc_dir, 101, Path("/"), tmp_path / "proc")
+    _start_process(proc_dir, 102, host)
+    _start_process(proc_dir, 103, _filesystem(tmp_path, "container", b"container"))
+    _use_real_procfs(host)
+    roots = ProcessRoots(reference_pid=_REFERENCE_PID)
+
+    for pid in (101, 102, 103):
+        roots.filesystem_key(pid)
+
+    assert comparison_roots == {
+        101: "/",
+        102: str(proc_dir / str(_REFERENCE_PID) / "root"),
+        103: str(proc_dir / "103" / "root"),
+    }
+
+
+def test_is_reference_file_accepts_the_same_file_in_a_process_filesystem(
+    proc_dir: Path, host: Path, tmp_path: Path
+) -> None:
+    """A path is the reference's file when the process's filesystem holds that same file."""
+    _start_sandbox(proc_dir, tmp_path, 101, host / "usr" / "bin" / "app")
+    roots = ProcessRoots(reference_pid=_REFERENCE_PID)
+    key = roots.filesystem_key(101)
+
+    assert roots.is_reference_file(key, "/usr/bin/app") is True
+
+
+def test_is_reference_file_rejects_another_file_at_the_same_path(
+    proc_dir: Path, tmp_path: Path
+) -> None:
+    """A different file at the same path in another filesystem is not the reference's file."""
+    executable = os.path.realpath(sys.executable)
+    container = _filesystem(tmp_path, "container", b"container")
+    copy = container / executable.lstrip("/")
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"not the same file")
+    _start_process(proc_dir, 101, container)
+    roots = ProcessRoots()
+    key = roots.filesystem_key(101)
+
+    assert roots.is_reference_file(key, executable) is False
+    assert roots.is_reference_file(None, executable) is True
+
+
+def test_is_reference_file_rejects_unavailable_and_missing_files(proc_dir: Path) -> None:
+    """An unavailable filesystem or a missing file is never the reference's file."""
+    roots = ProcessRoots()
+    executable = os.path.realpath(sys.executable)
+
+    assert roots.is_reference_file(UNAVAILABLE_FILESYSTEM, executable) is False
+    assert roots.is_reference_file(None, "/nonexistent/tapmap/app") is False

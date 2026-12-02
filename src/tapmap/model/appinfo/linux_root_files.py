@@ -55,6 +55,20 @@ def read_regular_file(root_fd: int, path: str, max_size: int) -> bytes | None:
     return data if is_complete and len(data) <= max_size else None
 
 
+def stat_file(root_fd: int, path: str) -> os.stat_result | None:
+    """Return the status of path beneath root_fd, or None if it cannot be resolved."""
+    try:
+        path_fd = _resolve_beneath(root_fd, path)
+    except OSError:
+        return None
+    try:
+        return os.fstat(path_fd)
+    except OSError:
+        return None
+    finally:
+        os.close(path_fd)
+
+
 def is_missing(root_fd: int, path: str) -> bool:
     """Return True if path does not exist beneath root_fd.
 

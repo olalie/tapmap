@@ -146,7 +146,9 @@ class AppInfo:
             silent: When False, raise on backend construction errors.
             verification_workers: Background threads used to run the
                 expensive, platform-specific verification step.
-            is_docker: When True, disable Snap support (Linux backend only).
+            is_docker: When True, use PID 1's filesystem as the reference for
+                sandboxed processes and Snap applications, and connect to snapd as
+                the unprivileged user (Linux backend only).
         """
         self._cache_size = max(0, int(cache_size))
         self._silent = bool(silent)
@@ -195,8 +197,8 @@ class AppInfo:
                 from .appinfo_linux import LinuxAppInfoBackend
 
                 return LinuxAppInfoBackend(
-                    is_snap_supported=not is_docker,
                     reference_pid=_DOCKER_REFERENCE_PID if is_docker else None,
+                    is_snapd_client_unprivileged=is_docker,
                 )
         except Exception:
             if not self._silent:

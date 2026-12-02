@@ -6,27 +6,36 @@ import json
 import os
 import socket
 import socketserver
+import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from typing import Any
 
+import psutil
 import pytest
 
-from tapmap.model.appinfo import VerificationStatus, appinfo_linux, linux_snap_info
+from tapmap.model.appinfo import (
+    VerificationStatus,
+    appinfo_linux,
+    linux_process_root,
+    linux_snap_info,
+)
 from tapmap.model.appinfo import linux_package_info as pkg_info
-from tapmap.model.appinfo.app_info import ApplicationMetadata
+from tapmap.model.appinfo.app_info import AppInfo, ApplicationMetadata
 from tapmap.model.appinfo.appinfo_linux import LinuxAppInfoBackend
 from tapmap.model.appinfo.linux_package_info import ChecksumResult
-from tapmap.model.appinfo.linux_process_root import UNAVAILABLE_FILESYSTEM
+from tapmap.model.appinfo.linux_process_root import UNAVAILABLE_FILESYSTEM, ProcessRoots
 from tapmap.model.appinfo.linux_snap_info import (
     Snapd,
     SnapdResponseError,
     SnapdUnavailable,
     SnapRevision,
     find_snap_revision,
+    snapd_socket_path,
 )
 from tapmap.ui.formatting import humanize_camel_case
 
@@ -297,6 +306,49 @@ def test_find_snap_revision_requires_a_read_only_squashfs(
     assert find_snap_revision(_tree_exe(snap_tree)) is None
 
 
+def test_find_snap_revision_checks_the_reference_filesystem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a reference process, mounts and the mount table are read in its filesystem."""
+    reference_root = f"{tmp_path}/proc-1-root"
+    (tmp_path / "mountinfo-1").write_text(_mountinfo_line("/snap/firefox/8754", "ro", "squashfs"))
+    devices = {
+        f"{reference_root}/snap/firefox": 1,
+        f"{reference_root}/snap/firefox/8754": 2,
+        f"{reference_root}{FIREFOX_EXE}": 2,
+    }
+
+    def device(path: str) -> int:
+        """Return the emulated device of path, or raise FileNotFoundError."""
+        if path not in devices:
+            raise FileNotFoundError(path)
+        return devices[path]
+
+    monkeypatch.setattr(
+        linux_snap_info, "_REFERENCE_ROOT_TEMPLATE", f"{tmp_path}/proc-{{pid}}-root"
+    )
+    monkeypatch.setattr(
+        linux_snap_info, "_REFERENCE_MOUNTINFO_TEMPLATE", f"{tmp_path}/mountinfo-{{pid}}"
+    )
+    monkeypatch.setattr(linux_snap_info, "_device", device)
+    (tmp_path / "mountinfo-self").write_text("")
+    monkeypatch.setattr(linux_snap_info, "_MOUNTINFO", str(tmp_path / "mountinfo-self"))
+
+    assert find_snap_revision(FIREFOX_EXE, reference_pid=1) == FIREFOX
+    assert find_snap_revision(FIREFOX_EXE) is None
+
+
+@pytest.mark.parametrize(
+    ("reference_pid", "expected"),
+    [(None, "/run/snapd.socket"), (1, "/proc/1/root/run/snapd.socket")],
+)
+def test_snapd_socket_path_is_in_the_reference_filesystem(
+    reference_pid: int | None, expected: str
+) -> None:
+    """Snapd's socket is found in the reference process's filesystem, or TapMap's own."""
+    assert snapd_socket_path(reference_pid) == expected
+
+
 # snapd client
 
 
@@ -550,15 +602,122 @@ def test_revision_developer_id_rejects_unusable_responses(
         Snapd(socket_path=snapd_server.socket_path).revision_developer_id(FIREFOX_ID, FIREFOX)
 
 
+# Unprivileged snapd connection (Linux only: the socket path is held with O_PATH)
+
+linux_only = pytest.mark.skipif(sys.platform != "linux", reason="requires O_PATH")
+
+
+@pytest.fixture
+def helper_credentials(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Run the connection helper as the current user and record the credentials requested."""
+    credentials: list[dict[str, Any]] = []
+    real_popen = subprocess.Popen
+
+    def popen(args: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        """Record and drop the user switch, which requires root, then start the helper."""
+        credentials.append({name: kwargs.pop(name) for name in ("user", "group", "extra_groups")})
+        return real_popen(args, **kwargs)
+
+    monkeypatch.setattr(linux_snap_info.subprocess, "Popen", popen)
+    return credentials
+
+
+def _open_fds() -> set[str]:
+    """Return the file descriptors open in this process."""
+    return set(os.listdir("/proc/self/fd"))
+
+
+@linux_only
+def test_unprivileged_connection_requests_unprivileged_credentials(
+    snapd_server: FakeSnapd, helper_credentials: list[dict[str, Any]]
+) -> None:
+    """The helper is requested as uid and gid 65534 without groups.
+
+    The request over its connection succeeds, and no helper or descriptor is left.
+    """
+    fds_before = _open_fds()
+    snapd = Snapd(socket_path=snapd_server.socket_path, is_unprivileged=True)
+
+    info = snapd.snap_info(FIREFOX)
+
+    assert info.publisher_name == "Mozilla"
+    assert helper_credentials == [{"user": 65534, "group": 65534, "extra_groups": []}]
+    assert psutil.Process().children() == []
+    assert _open_fds() == fds_before
+
+
+@linux_only
+@pytest.mark.parametrize(
+    "helper", ["import time; time.sleep(10)", "pass"], ids=["no-answer", "no-connection"]
+)
+def test_unprivileged_connection_failure_is_unavailable_and_cleaned_up(
+    snapd_server: FakeSnapd,
+    helper_credentials: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    helper: str,
+) -> None:
+    """A helper that hangs or returns no connection makes snapd unavailable within the deadline."""
+    monkeypatch.setattr(linux_snap_info, "_CONNECT_HELPER", helper)
+    fds_before = _open_fds()
+    snapd = Snapd(socket_path=snapd_server.socket_path, is_unprivileged=True, timeout_s=0.3)
+
+    started_s = time.monotonic()
+    with pytest.raises(SnapdUnavailable):
+        snapd.snap_info(FIREFOX)
+    elapsed_s = time.monotonic() - started_s
+    with pytest.raises(SnapdUnavailable, match="cooldown"):
+        snapd.snap_info(FIREFOX)
+
+    assert elapsed_s < 2.0
+    assert snapd_server.requests == []
+    assert psutil.Process().children() == []
+    assert _open_fds() == fds_before
+
+
+@linux_only
+def test_unprivileged_connection_to_a_missing_socket_starts_no_helper(
+    socket_dir: Path, helper_credentials: list[dict[str, Any]]
+) -> None:
+    """Without a snapd socket, no helper is started and snapd is unavailable."""
+    snapd = Snapd(socket_path=str(socket_dir / "missing.socket"), is_unprivileged=True)
+
+    with pytest.raises(SnapdUnavailable):
+        snapd.snap_info(FIREFOX)
+
+    assert helper_credentials == []
+
+
 # Linux backend with Snap support
+
+
+def _snap_backend(
+    monkeypatch: pytest.MonkeyPatch,
+    snapd: Snapd,
+    *,
+    find_revision: Callable[[str], SnapRevision | None] = linux_snap_info._parse_snap_path,
+    is_reference_file: Callable[[str | None, str], bool] = lambda key, path: True,
+) -> LinuxAppInfoBackend:
+    """Return a backend using snapd, with Snap mounts and file identity decided by the test.
+
+    find_revision decides which paths are mounted Snap revisions, and
+    is_reference_file whether a filesystem's file is the reference's.
+    """
+    monkeypatch.setattr(appinfo_linux, "Snapd", lambda **_options: snapd)
+    monkeypatch.setattr(
+        appinfo_linux,
+        "find_snap_revision",
+        lambda exe_path, reference_pid=None: find_revision(exe_path),
+    )
+    monkeypatch.setattr(
+        ProcessRoots, "is_reference_file", lambda self, key, path: is_reference_file(key, path)
+    )
+    return LinuxAppInfoBackend()
 
 
 @pytest.fixture
 def snap_backend(snapd_server: FakeSnapd, monkeypatch: pytest.MonkeyPatch) -> LinuxAppInfoBackend:
-    """Return a backend with Snap support using the fake snapd and treating /snap paths as Snaps."""
-    monkeypatch.setattr(appinfo_linux, "Snapd", lambda: Snapd(socket_path=snapd_server.socket_path))
-    monkeypatch.setattr(appinfo_linux, "find_snap_revision", linux_snap_info._parse_snap_path)
-    return LinuxAppInfoBackend(is_snap_supported=True)
+    """Return a backend using the fake snapd that treats /snap paths as host Snaps."""
+    return _snap_backend(monkeypatch, Snapd(socket_path=snapd_server.socket_path))
 
 
 def _resolve(
@@ -691,11 +850,7 @@ def test_unavailable_snapd_is_terminal_and_contacted_once_per_cooldown(
     Each observed executable and filesystem key of the revision is named after the instance.
     """
     socket_path = str(socket_dir / "snapd.socket")
-    monkeypatch.setattr(
-        appinfo_linux, "Snapd", lambda: Snapd(socket_path=socket_path, timeout_s=0.1)
-    )
-    monkeypatch.setattr(appinfo_linux, "find_snap_revision", linux_snap_info._parse_snap_path)
-    backend = LinuxAppInfoBackend(is_snap_supported=True)
+    backend = _snap_backend(monkeypatch, Snapd(socket_path=socket_path, timeout_s=0.1))
     executables = [
         (FIREFOX_EXE, None),
         (FIREFOX_EXE, "61:1"),
@@ -720,10 +875,7 @@ def test_assertion_request_respects_the_cooldown(
 ) -> None:
     """After an assertion request times out, verifying another executable does not connect."""
     socket_path = str(socket_dir / "snapd.socket")
-    snapd = Snapd(socket_path=socket_path, timeout_s=0.1)
-    monkeypatch.setattr(appinfo_linux, "Snapd", lambda: snapd)
-    monkeypatch.setattr(appinfo_linux, "find_snap_revision", linux_snap_info._parse_snap_path)
-    backend = LinuxAppInfoBackend(is_snap_supported=True)
+    backend = _snap_backend(monkeypatch, Snapd(socket_path=socket_path, timeout_s=0.1))
     crashhelper = "/snap/firefox/8754/usr/lib/firefox/crashhelper"
     server = FakeSnapd(socket_path)
     server.routes.update(FIREFOX_ROUTES)
@@ -755,10 +907,10 @@ def test_revision_unmounted_before_verification_is_unknown(
         """Reject any dpkg lookup."""
         raise AssertionError("dpkg must not be consulted")
 
-    monkeypatch.setattr(appinfo_linux, "Snapd", lambda: Snapd(socket_path=snapd_server.socket_path))
-    monkeypatch.setattr(appinfo_linux, "find_snap_revision", mounted.get)
     monkeypatch.setattr(appinfo_linux.linux_package_info, "find_owning_package", fail)
-    backend = LinuxAppInfoBackend(is_snap_supported=True)
+    backend = _snap_backend(
+        monkeypatch, Snapd(socket_path=snapd_server.socket_path), find_revision=mounted.get
+    )
     identity = backend.resolve_identity(FIREFOX_EXE, None)
     del mounted[FIREFOX_EXE]
 
@@ -774,15 +926,17 @@ def test_dpkg_application_at_a_snap_like_path_keeps_dpkg_verification(
     snapd_server: FakeSnapd, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An executable not identified as a Snap is verified by dpkg, whatever its path."""
-    monkeypatch.setattr(appinfo_linux, "Snapd", lambda: Snapd(socket_path=snapd_server.socket_path))
-    monkeypatch.setattr(appinfo_linux, "find_snap_revision", lambda exe_path: None)
     monkeypatch.setattr(pkg_info, "find_owning_package", lambda root_fd, path: "firefox-deb")
     monkeypatch.setattr(pkg_info, "find_desktop_name", lambda root_fd, package: "Firefox")
     monkeypatch.setattr(pkg_info, "find_creator", lambda root_fd, package: "Mozilla")
     monkeypatch.setattr(
         pkg_info, "check_executable_checksum", lambda root_fd, package, path: ChecksumResult.MATCH
     )
-    backend = LinuxAppInfoBackend(is_snap_supported=True)
+    backend = _snap_backend(
+        monkeypatch,
+        Snapd(socket_path=snapd_server.socket_path),
+        find_revision=lambda exe_path: None,
+    )
 
     _, result = _resolve(backend, FIREFOX_EXE)
 
@@ -803,19 +957,132 @@ def test_snap_branch_is_skipped_for_unavailable_filesystems(
     assert snapd_server.requests == []
 
 
-def test_snap_support_is_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without Snap support, Snap paths are never inspected as Snaps."""
+def test_backend_finds_snaps_and_snapd_through_the_reference_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The backend checks Snap mounts in, and reaches snapd through, its reference process."""
+    snapd_options: list[dict[str, Any]] = []
+    references: list[int | None] = []
+    monkeypatch.setattr(appinfo_linux, "Snapd", lambda **options: snapd_options.append(options))
+    monkeypatch.setattr(
+        appinfo_linux,
+        "find_snap_revision",
+        lambda exe_path, reference_pid=None: references.append(reference_pid),
+    )
+    monkeypatch.setattr(pkg_info, "find_owning_package", lambda root_fd, path: None)
 
-    def fail(exe_path: str) -> None:
-        """Reject any Snap detection."""
-        raise AssertionError("Snap detection must not run")
+    LinuxAppInfoBackend(reference_pid=1, is_snapd_client_unprivileged=True).resolve_identity(
+        FIREFOX_EXE, None
+    )
 
-    monkeypatch.setattr(appinfo_linux, "find_snap_revision", fail)
-    monkeypatch.setattr(appinfo_linux.linux_package_info, "find_owning_package", lambda *a: None)
+    assert snapd_options == [
+        {"socket_path": "/proc/1/root/run/snapd.socket", "is_unprivileged": True}
+    ]
+    assert references == [1]
 
-    identity = LinuxAppInfoBackend().resolve_identity(FIREFOX_EXE, None)
 
-    assert identity.signature_state == "Unpackaged"
+def test_snap_path_in_another_filesystem_is_not_the_host_snap(
+    snapd_server: FakeSnapd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A different file at a mounted Snap revision's path is never identified as that Snap."""
+    monkeypatch.setattr(pkg_info, "find_owning_package", lambda root_fd, path: None)
+    backend = _snap_backend(
+        monkeypatch,
+        Snapd(socket_path=snapd_server.socket_path),
+        is_reference_file=lambda key, path: False,
+    )
+
+    identity = backend.resolve_identity(FIREFOX_EXE, None)
+
+    assert (identity.name, identity.verification_status, identity.signature_state) == (
+        "firefox",
+        VerificationStatus.UNKNOWN,
+        "Unpackaged",
+    )
+    assert snapd_server.requests == []
+
+
+def test_cached_verified_snap_is_not_reused_for_another_filesystem(
+    snapd_server: FakeSnapd, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A Verified host Snap cached by AppInfo is not reused for a different file at its path."""
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr(pkg_info, "find_owning_package", lambda root_fd, path: None)
+    _snap_backend(
+        monkeypatch,
+        Snapd(socket_path=snapd_server.socket_path),
+        is_reference_file=lambda key, path: key == "host",
+    )
+    app_info = AppInfo(tmp_path)
+    try:
+        deadline_s = time.monotonic() + 5
+        while (
+            app_info.lookup(FIREFOX_EXE, "host").verification_status is None
+            and time.monotonic() < deadline_s
+        ):
+            time.sleep(0.01)
+        genuine = app_info.lookup(FIREFOX_EXE, "host")
+        other = app_info.lookup(FIREFOX_EXE, "container")
+    finally:
+        app_info.close()
+
+    assert (genuine.creator, genuine.verification_status) == (
+        "Mozilla",
+        VerificationStatus.VERIFIED,
+    )
+    assert (other.name, other.creator, other.verification_status) == (
+        "firefox",
+        "Unknown",
+        VerificationStatus.UNKNOWN,
+    )
+    assert snapd_server.requests == ["/v2/snaps/firefox", _assertion_path(FIREFOX_ID, "8754")]
+
+
+def test_cached_verified_snap_is_not_reused_for_a_process_running_another_file(
+    snapd_server: FakeSnapd, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A process at a Verified Snap's path, running another file, is not that Snap."""
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    _snap_backend(monkeypatch, Snapd(socket_path=snapd_server.socket_path))
+    host = tmp_path / "host"
+    snap_file = host / FIREFOX_EXE.lstrip("/")
+    snap_file.parent.mkdir(parents=True)
+    snap_file.write_bytes(b"firefox")
+    executed = tmp_path / "executed-firefox"
+    executed.write_bytes(b"executed firefox")
+    proc_dir = tmp_path / "proc"
+    for pid, executable in ((101, snap_file), (102, executed)):
+        (proc_dir / str(pid)).mkdir(parents=True)
+        (proc_dir / str(pid) / "root").symlink_to(host)
+        (proc_dir / str(pid) / "exe").symlink_to(executable)
+    monkeypatch.setattr(linux_process_root, "_OWN_ROOT", str(host))
+    monkeypatch.setattr(linux_process_root, "_PROC_ROOT_TEMPLATE", f"{proc_dir}/{{pid}}/root")
+    monkeypatch.setattr(linux_process_root, "_PROC_EXE_TEMPLATE", f"{proc_dir}/{{pid}}/exe")
+    # The kernel reports the path in the process's view: both run "Firefox".
+    monkeypatch.setattr(linux_process_root.os, "readlink", lambda path: FIREFOX_EXE)
+    app_info = AppInfo(tmp_path)
+    genuine = [{"exe": FIREFOX_EXE, "pid": 101}]
+    other = [{"exe": FIREFOX_EXE, "pid": 102}]
+    try:
+        deadline_s = time.monotonic() + 5
+        while genuine[0].get("app_verification_status") is None and time.monotonic() < deadline_s:
+            app_info.enrich(genuine)
+            time.sleep(0.01)
+        app_info.enrich(other)
+    finally:
+        app_info.close()
+
+    assert (genuine[0]["app_creator"], genuine[0]["app_verification_status"]) == (
+        "Mozilla",
+        "verified",
+    )
+    assert other[0]["app_filesystem_key"] == UNAVAILABLE_FILESYSTEM
+    assert (other[0]["app_name"], other[0]["app_creator"], other[0]["app_verification_status"]) == (
+        "firefox",
+        "Unknown",
+        "unknown",
+    )
+    assert snapd_server.requests == ["/v2/snaps/firefox", _assertion_path(FIREFOX_ID, "8754")]
 
 
 @pytest.mark.parametrize(

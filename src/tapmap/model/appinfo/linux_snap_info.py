@@ -8,6 +8,8 @@ import json
 import os
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -21,7 +23,11 @@ from .linux_package_info import _clean_text
 
 _SNAP_DIR: Final[str] = "/snap"
 _MOUNTINFO: Final[str] = "/proc/self/mountinfo"
+_REFERENCE_ROOT_TEMPLATE: Final[str] = "/proc/{pid}/root"
+_REFERENCE_MOUNTINFO_TEMPLATE: Final[str] = "/proc/{pid}/mountinfo"
 _SNAPD_SOCKET: Final[str] = "/run/snapd.socket"
+# The conventional unprivileged "nobody" user and group.
+_UNPRIVILEGED_ID: Final[int] = 65534
 _SNAPD_TIMEOUT_S: Final[float] = 1.0
 _SNAPD_COOLDOWN_S: Final[float] = 60.0
 _MAX_RESPONSE_BYTES: Final[int] = 256 * 1024
@@ -65,28 +71,44 @@ class SnapdResponseError(Exception):
     """snapd returned a response that cannot be used."""
 
 
-def find_snap_revision(exe_path: str) -> SnapRevision | None:
-    """Return the Snap revision that exe_path belongs to in TapMap's filesystem.
+def find_snap_revision(exe_path: str, reference_pid: int | None = None) -> SnapRevision | None:
+    """Return the Snap revision that exe_path belongs to in the reference filesystem.
 
-    Require exe_path to be /snap/<instance>/<revision>/..., that directory to
-    be a read-only squashfs mount point, and exe_path to exist on that mount.
-    Return None otherwise.
+    The reference filesystem is reference_pid's, or TapMap's own when
+    reference_pid is None. Require exe_path to be /snap/<instance>/<revision>/...,
+    that directory to be a read-only squashfs mount point, and exe_path to
+    exist on that mount. Return None otherwise.
     """
     revision = _parse_snap_path(exe_path)
     if revision is None:
         return None
+    root, mountinfo_path = (
+        ("", _MOUNTINFO)
+        if reference_pid is None
+        else (
+            _REFERENCE_ROOT_TEMPLATE.format(pid=reference_pid),
+            _REFERENCE_MOUNTINFO_TEMPLATE.format(pid=reference_pid),
+        )
+    )
     mount_point = os.path.join(_SNAP_DIR, revision.instance, revision.revision)
     try:
-        mount_device = _device(mount_point)
-        is_mount_point = mount_device != _device(os.path.dirname(mount_point))
-        is_on_mount = _device(exe_path) == mount_device
-        with open(_MOUNTINFO, "rb") as mountinfo:
+        mount_device = _device(root + mount_point)
+        is_mount_point = mount_device != _device(root + os.path.dirname(mount_point))
+        is_on_mount = _device(root + exe_path) == mount_device
+        with open(mountinfo_path, "rb") as mountinfo:
             mount_table = mountinfo.read()
     except OSError:
         return None
     if is_mount_point and is_on_mount and _is_read_only_squashfs(mount_table, mount_point):
         return revision
     return None
+
+
+def snapd_socket_path(reference_pid: int | None = None) -> str:
+    """Return the path of snapd's socket in reference_pid's filesystem, or TapMap's own."""
+    if reference_pid is None:
+        return _SNAPD_SOCKET
+    return _REFERENCE_ROOT_TEMPLATE.format(pid=reference_pid) + _SNAPD_SOCKET
 
 
 def _parse_snap_path(exe_path: str) -> SnapRevision | None:
@@ -155,12 +177,19 @@ class Snapd:
         self,
         *,
         socket_path: str = _SNAPD_SOCKET,
+        is_unprivileged: bool = False,
         timeout_s: float = _SNAPD_TIMEOUT_S,
         cooldown_s: float = _SNAPD_COOLDOWN_S,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Create a client for the snapd socket at socket_path. clock drives the cooldown."""
+        """Create a client for the snapd socket at socket_path. clock drives the cooldown.
+
+        When is_unprivileged is True, connect through a helper process running
+        as the unprivileged user. snapd uses the helper's credentials to
+        identify the client. This requires TapMap to run as root.
+        """
         self._socket_path = socket_path
+        self._is_unprivileged = is_unprivileged
         self._timeout_s = timeout_s
         self._cooldown_s = cooldown_s
         self._clock = clock
@@ -245,9 +274,7 @@ class Snapd:
         """
         deadline_s = time.monotonic() + self._timeout_s
         response = bytearray()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(_remaining_s(deadline_s))
-            sock.connect(self._socket_path)
+        with self._connect(deadline_s) as sock:
             sock.settimeout(_remaining_s(deadline_s))
             sock.sendall(request)
             while len(response) <= _MAX_RESPONSE_BYTES:
@@ -257,6 +284,75 @@ class Snapd:
                     break
                 response += chunk
         return bytes(response)
+
+    def _connect(self, deadline_s: float) -> socket.socket:
+        """Return a socket connected to snapd by the deadline.
+
+        Raises:
+            OSError: If snapd cannot be reached or the deadline passes.
+        """
+        if self._is_unprivileged:
+            return _connect_unprivileged(self._socket_path, deadline_s)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(_remaining_s(deadline_s))
+            sock.connect(self._socket_path)
+        except OSError:
+            sock.close()
+            raise
+        return sock
+
+
+# Connects to the socket at the O_PATH handle argv[1] and returns the connection
+# through the socket argv[2]. Standard library only; runs isolated with -I.
+_CONNECT_HELPER: Final[str] = (
+    "import socket, sys\n"
+    "handle, channel = int(sys.argv[1]), int(sys.argv[2])\n"
+    "connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+    "connection.connect(f'/proc/self/fd/{handle}')\n"
+    "socket.send_fds(socket.socket(fileno=channel), [b'.'], [connection.fileno()])\n"
+)
+
+
+def _connect_unprivileged(socket_path: str, deadline_s: float) -> socket.socket:
+    """Return a socket connected to socket_path by a helper running as the unprivileged user.
+
+    snapd identifies a client by the credentials of the process that
+    connected. Always stop the helper and close the handle and channel.
+
+    Raises:
+        OSError: If the helper cannot connect or the deadline passes.
+    """
+    # TapMap resolves the path; the helper may not be allowed to.
+    handle = os.open(socket_path, os.O_PATH)
+    try:
+        parent, child = socket.socketpair()
+        with parent, child:
+            helper = subprocess.Popen(
+                [sys.executable, "-I", "-c", _CONNECT_HELPER, str(handle), str(child.fileno())],
+                pass_fds=(handle, child.fileno()),
+                user=_UNPRIVILEGED_ID,
+                group=_UNPRIVILEGED_ID,
+                extra_groups=[],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                child.close()
+                parent.settimeout(_remaining_s(deadline_s))
+                _, fds, _, _ = socket.recv_fds(parent, 1, 1)
+            finally:
+                if helper.poll() is None:
+                    helper.kill()
+                helper.wait()
+    finally:
+        os.close(handle)
+    if len(fds) != 1:
+        for fd in fds:
+            os.close(fd)
+        raise ConnectionError("snapd connection helper returned no connection")
+    return socket.socket(fileno=fds[0])
 
 
 def _remaining_s(deadline_s: float) -> float:

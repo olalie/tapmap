@@ -7,7 +7,10 @@ import threading
 from collections import OrderedDict, deque
 from typing import Final
 
-# Filesystem key for a process whose root cannot be determined.
+from .linux_root_files import stat_file
+
+# Filesystem key for a process whose executable cannot be
+# reliably associated with a filesystem.
 UNAVAILABLE_FILESYSTEM: Final[str] = "unavailable"
 
 _PROC_DIR: Final[str] = "/proc"
@@ -46,27 +49,59 @@ class ProcessRoots:
     def filesystem_key(self, pid: int | None) -> str | None:
         """Return the key of pid's filesystem root and remember pid as one of its users.
 
-        Return None for TapMap's own root or when pid is None, and
-        UNAVAILABLE_FILESYSTEM when pid's root cannot be read. For a root in
-        the reference filesystem's procfs, return the reference filesystem's
-        key when pid runs the file at its executable path there, otherwise
-        UNAVAILABLE_FILESYSTEM.
+        Return None for TapMap's own root or when pid is None. Return
+        UNAVAILABLE_FILESYSTEM when pid's root cannot be read, or when pid
+        does not run the file at its executable path in that filesystem. A
+        root in the reference filesystem's procfs counts as the reference
+        filesystem.
         """
         if pid is None:
             return None
+        process_root = _PROC_ROOT_TEMPLATE.format(pid=pid)
         try:
-            root_stat = os.stat(_PROC_ROOT_TEMPLATE.format(pid=pid))
+            root_stat = os.stat(process_root)
         except OSError:
             return UNAVAILABLE_FILESYSTEM
-        key = _root_key(root_stat)
-        if key == self._own_key:
-            return None
         # Some sandboxed processes use a procfs root without a package database.
         if root_stat.st_dev == self._procfs_device:
             return self._sandbox_filesystem_key(pid)
 
+        key = _root_key(root_stat)
+        # Processes sharing a root can see different files in other mount
+        # namespaces; compare in TapMap's own or the reference view when known.
+        if key == self._own_key:
+            comparison_root = _OWN_ROOT
+        elif key == self._reference_key:
+            comparison_root = self._reference_root
+        else:
+            comparison_root = process_root
+        if not _runs_file_at_path(pid, comparison_root):
+            return UNAVAILABLE_FILESYSTEM
+        if key == self._own_key:
+            return None
         self._remember(key, pid)
         return key
+
+    def is_reference_file(self, filesystem_key: str | None, path: str) -> bool:
+        """Return True if path names the same file in filesystem_key's root as in the reference.
+
+        Compare the files themselves, not their paths. Return False when
+        either file cannot be inspected.
+        """
+        try:
+            root_fd = self.open_root(filesystem_key)
+        except OSError:
+            return False
+        try:
+            file_stat = stat_file(root_fd, path)
+        finally:
+            os.close(root_fd)
+        if file_stat is None:
+            return False
+        try:
+            return os.path.samestat(file_stat, os.stat(_in_root(self._reference_root, path)))
+        except OSError:
+            return False
 
     def _sandbox_filesystem_key(self, pid: int) -> str | None:
         """Return the reference filesystem's key if pid runs the file at its executable path there.
@@ -74,13 +109,7 @@ class ProcessRoots:
         Return None for TapMap's own filesystem, and UNAVAILABLE_FILESYSTEM when
         that file differs or cannot be read.
         """
-        exe_link = _PROC_EXE_TEMPLATE.format(pid=pid)
-        try:
-            reference_path = _in_root(self._reference_root, os.readlink(exe_link))
-            is_same_file = os.path.samestat(os.stat(exe_link), os.stat(reference_path))
-        except OSError:
-            return UNAVAILABLE_FILESYSTEM
-        if not is_same_file or self._reference_key is None:
+        if self._reference_key is None or not _runs_file_at_path(pid, self._reference_root):
             return UNAVAILABLE_FILESYSTEM
         if self._reference_pid is None or self._reference_key == self._own_key:
             return None
@@ -162,6 +191,26 @@ def _reference_filesystem(reference_root: str) -> tuple[str | None, int | None]:
     except OSError:
         return None, None
     return key, procfs_device
+
+
+def _runs_file_at_path(pid: int, root: str) -> bool:
+    """Return True if pid runs the file at its executable path beneath root.
+
+    Return False when either file cannot be inspected, including when the
+    executable was deleted or replaced.
+    """
+    exe_link = _PROC_EXE_TEMPLATE.format(pid=pid)
+    try:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return False
+    try:
+        file_stat = stat_file(root_fd, os.readlink(exe_link))
+        return file_stat is not None and os.path.samestat(file_stat, os.stat(exe_link))
+    except OSError:
+        return False
+    finally:
+        os.close(root_fd)
 
 
 def _in_root(root: str, path: str) -> str:

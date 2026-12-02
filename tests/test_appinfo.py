@@ -56,18 +56,18 @@ def test_select_backend_returns_none_on_unsupported_os(monkeypatch, tmp_path: Pa
 @pytest.mark.parametrize(
     ("is_docker", "expected_options"),
     [
-        (False, {"is_snap_supported": True, "reference_pid": None}),
-        (True, {"is_snap_supported": False, "reference_pid": 1}),
+        (False, {"reference_pid": None, "is_snapd_client_unprivileged": False}),
+        (True, {"reference_pid": 1, "is_snapd_client_unprivileged": True}),
     ],
 )
 def test_linux_backend_options_for_native_and_docker(
     monkeypatch, tmp_path: Path, is_docker: bool, expected_options: dict[str, Any]
 ) -> None:
-    """The Linux backend's Snap support and sandbox reference depend on Docker.
+    """The Linux backend's reference filesystem and snapd client depend on Docker.
 
-    Natively, Snap support is on and sandboxed processes are matched against
-    TapMap's filesystem. In Docker, Snap support is off and they are matched
-    against PID 1's filesystem.
+    Natively, TapMap's own filesystem is the reference and snapd is queried
+    directly. In Docker, PID 1's filesystem is the reference and snapd is
+    queried as the unprivileged user.
     """
     from tapmap.model.appinfo import appinfo_linux
 

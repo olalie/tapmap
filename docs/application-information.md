@@ -471,7 +471,7 @@ The colors do not indicate whether an application is safe or malicious. For exam
 
 ### Snap applications
 
-On native Linux installations, TapMap identifies executables that belong to a Snap revision. The executable must be located in `/snap/<name>/<revision>/`, and that directory must be a read-only Snap image mounted by the system. TapMap uses the revision the process is running, which may differ from the currently installed revision.
+TapMap identifies executables that belong to a Snap revision. The executable must be located in `/snap/<name>/<revision>/`, that directory must be a read-only Snap image mounted by the system, and the process must run the executable from that image. TapMap uses the revision the process is running, which may differ from the currently installed revision.
 
 TapMap reads the Snap's information from snapd through its local socket. It does not contact the Snap Store.
 
@@ -533,7 +533,7 @@ A verified publisher means that the Snap Store has verified the publisher's iden
 
 If snapd information is unavailable when TapMap first identifies a Snap application, the application is shown under its Snap instance name with Unknown verification status. This result may remain cached for the rest of the TapMap session.
 
-Snap-specific application identification and verification are not supported when TapMap runs in Docker.
+In Docker, TapMap identifies Snap applications on the host when the process information options are used. See [Docker](docker.md#application-information).
 
 ## Unknown applications
 
@@ -545,6 +545,7 @@ This can occur when:
 - The application is not installed through the operating system's package system.
 - Publisher, package, bundle, or signature information is unavailable.
 - The process has already exited before TapMap observes it.
+- On Linux, the process runs an executable that has since been replaced or removed, for example by a package upgrade. This lasts until the application is restarted.
 
 An unknown application or yellow verification status should therefore not by itself be interpreted as suspicious.
 
