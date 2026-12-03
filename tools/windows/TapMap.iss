@@ -36,6 +36,9 @@ AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
+; Same text as the default name; set explicitly so it is stored in the
+; installer, where WinGet manifest tools read it.
+UninstallDisplayName={#MyAppName} version {#MyAppVersion}
 ; "ArchitecturesAllowed=x64compatible" specifies that Setup cannot run
 ; on anything but x64 and Windows 11 on Arm.
 ArchitecturesAllowed=x64compatible
