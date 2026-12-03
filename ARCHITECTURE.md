@@ -332,7 +332,7 @@ Historical state survives application restarts.
 
 Notification handling is separate from Significant Connections history. A newly accepted Significant Connection is stored first, then evaluated against the notification policy. The policy holds notifications back until the learning period has completed; completion is recorded in insights.json and is never revoked. ConnectionAnalyzer returns the eligible events, and after the poll has released its locks they are passed to `dispatch_notification()`, which sends them independently to the configured notification channels. Significant Connections history is not a notification queue, and notification failures do not affect event storage or other channels.
 
-`MqttChannel` owns the MQTT client and its network lifecycle, including connection and reconnection. `DesktopNotificationChannel` delegates notification delivery to the operating system on desktop installations. The channels operate independently and do not modify ConnectionAnalyzer, SignificantConnections, Insights, or UI state.
+`MqttChannel` owns the MQTT client and its network lifecycle, including connection and reconnection. `DesktopNotificationChannel` delegates notification delivery to the operating system on desktop installations. In Docker, `DockerLogNotificationChannel` writes notifications to the container log instead. The channels operate independently and do not modify ConnectionAnalyzer, SignificantConnections, Insights, or UI state.
 
 ---
 
@@ -382,7 +382,7 @@ Persistent historical state.
 
 A bounded, chronological event log (most recent 500) of PUBLIC connections judged significant against SignificanceHistory, covering both mapped and unmapped connections.
 
-Completed AppInfo verification results may update retained events during subsequent polling.
+Completed AppInfo verification results may update events recorded in the current session during subsequent polling. Events from previous sessions whose verification did not complete are shown as Unknown.
 
 Loaded at startup and periodically written to disk as significant_connections.json.
 

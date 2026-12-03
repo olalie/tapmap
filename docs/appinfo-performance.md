@@ -222,11 +222,11 @@ The system ran a normal desktop session, and the operating system's file cache w
 
 ### Identity and verification per executable
 
-TapMap 1.14.7 and the current implementation were measured with the same list of 112 executables. Each version ran three times in fresh processes, alternating between versions after one discarded warm-up run each.
+TapMap 1.14.7 and a development version of TapMap 1.15.0 were measured with the same list of 112 executables. Each version ran three times in fresh processes, alternating between versions after one discarded warm-up run each.
 
 For each executable, identity and then verification were measured one after the other in a single thread. The totals are sums of these sequential steps. They are not the elapsed time of background verification in TapMap, which uses two worker threads.
 
-| Executables | Step | TapMap 1.14.7 | Current |
+| Executables | Step | TapMap 1.14.7 | TapMap 1.15.0 development version |
 |---|---|---|---|
 | 105 owned by a Debian/Ubuntu package | Identity (median / 95th percentile) | 279 / 342 ms | 29 / 110 ms |
 | | Verification (median / 95th percentile / maximum) | 311 / 612 / 4,982 ms | 31 / 128 / 610 ms |

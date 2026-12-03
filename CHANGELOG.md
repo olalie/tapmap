@@ -1,5 +1,7 @@
 # Unreleased
 
+## 1.15.0 - 2026-12-03
+
 ### Features
 - In Docker, TapMap now writes log messages to the container log (stderr), in addition to `tapmap.log`.
 - In Docker, TapMap now writes notifications for new Significant Connections to the container log (stdout), prefixed with `TAPMAP NOTIFICATION:` and controlled by **Notifications (N)**.
@@ -21,7 +23,7 @@
 - Fixed incorrect display of application information and process names in map details and hover text, and of executable paths in map details, when they contain special characters.
 
 ### Packaging
-- Explicitly include the Windows installer display name for WinGet manifest generation, without changing the name shown in Apps & features.
+- The Windows installer now explicitly includes its display name for WinGet manifest generation. The name shown in Apps & features is unchanged.
 
 ### CI
 - Added a manually triggered WinGet submission workflow, with dry-run as the default.
@@ -34,6 +36,8 @@
 - Listed supported architectures, including ARM64 for the Docker image.
 - Described what Linux application verification shows and what it does not show.
 - Described application information in Docker.
+- Added WinGet installation instructions for Windows.
+- Documented the security implications of `TAPMAP_HOST=0.0.0.0`.
 
 ## 1.14.7 - 2026-11-24
 
