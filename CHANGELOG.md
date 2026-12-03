@@ -20,6 +20,12 @@
 - Fixed Linux application information for processes whose running executable differs from the file at its path, for example after a package upgrade. Such applications are now shown as Unknown until restarted.
 - Fixed incorrect display of application information and process names in map details and hover text, and of executable paths in map details, when they contain special characters.
 
+### Packaging
+- Explicitly include the Windows installer display name for WinGet manifest generation, without changing the name shown in Apps & features.
+
+### CI
+- Added a manually triggered WinGet submission workflow, with dry-run as the default.
+
 ### Documentation
 - Added instructions for persistent environment variables on Windows and Linux, covering both manual launch and automatic startup.
 - Documented Docker Compose with the published image, logs, notifications, time zone (`TZ`), network visibility, and the security implications of the process information options.
