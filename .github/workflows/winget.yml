@@ -1,0 +1,46 @@
+name: WinGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (vX.Y.Z)"
+        type: string
+        required: true
+      dry-run:
+        description: "Print manifests without submitting"
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+
+    env:
+      KOMAC_VERSION: 2.17.2
+      TAG: ${{ inputs.tag }}
+
+    steps:
+      - name: Install Komac
+        run: |
+          base="https://github.com/russellbanks/Komac/releases/download/v$KOMAC_VERSION"
+          archive="komac-$KOMAC_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/SHA256SUMS"
+          sha256sum --check --ignore-missing SHA256SUMS
+          tar -xzf "$archive" komac
+
+      - name: Update WinGet manifests
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          KOMAC_NO_UPDATE_NOTIFIER: true
+          MODE: ${{ inputs.dry-run && '--dry-run' || '--submit' }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a stable vX.Y.Z tag: $TAG"; exit 1; }
+          version="${TAG#v}"
+          ./komac update TipTeknologiiPraksisAS.TapMap \
+            --version "$version" \
+            --urls "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/TapMap-$version-windows-x64-Setup.exe" \
+            "$MODE"
