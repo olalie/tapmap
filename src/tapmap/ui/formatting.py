@@ -6,6 +6,7 @@ values in the TapMap interface.
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Any
 
@@ -90,6 +91,12 @@ def verification_status_color(verification_status: str | None) -> str:
     value maps to the unknown color (yellow).
     """
     return _VERIFICATION_STATUS_COLORS.get(verification_status, _UNKNOWN_VERIFICATION_STATUS_COLOR)
+
+
+def escape_markup(text: str) -> str:
+    """Escape text for embedding in markup strings, preserving quotes."""
+    # Quotes stay unescaped: Plotly hover text does not decode &quot;.
+    return html.escape(text, quote=False)
 
 
 def verification_status_glyph(verification_status: str | None) -> str:

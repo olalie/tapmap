@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_EXCLUDED_PAYLOAD_FIELDS = frozenset({"exe", "app_filesystem_key"})
+
 
 class MqttChannel:
     """Publish Significant Connection events to a configured MQTT broker."""
@@ -143,6 +145,6 @@ def create_mqtt_channel(runtime: RuntimeContext) -> MqttChannel | None:
 
 
 def _build_payload(event: dict[str, Any]) -> dict[str, Any]:
-    """Build an MQTT payload without the executable path."""
-    # exe can embed the OS username, so it is excluded from the payload.
-    return {key: value for key, value in event.items() if key != "exe"}
+    """Build an MQTT payload without the executable path and filesystem key."""
+    # exe can embed the OS username; app_filesystem_key is internal and session-only.
+    return {key: value for key, value in event.items() if key not in _EXCLUDED_PAYLOAD_FIELDS}

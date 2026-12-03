@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import platform
+import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -48,6 +50,40 @@ def test_select_backend_returns_none_on_unsupported_os(monkeypatch, tmp_path: Pa
 
     assert app_info._backend is None
     assert app_info.enabled is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Linux backend requires POSIX")
+@pytest.mark.parametrize(
+    ("is_docker", "expected_options"),
+    [
+        (False, {"reference_pid": None, "is_snapd_client_unprivileged": False}),
+        (True, {"reference_pid": 1, "is_snapd_client_unprivileged": True}),
+    ],
+)
+def test_linux_backend_options_for_native_and_docker(
+    monkeypatch, tmp_path: Path, is_docker: bool, expected_options: dict[str, Any]
+) -> None:
+    """The Linux backend's reference filesystem and snapd client depend on Docker.
+
+    Natively, TapMap's own filesystem is the reference and snapd is queried
+    directly. In Docker, PID 1's filesystem is the reference and snapd is
+    queried as the unprivileged user.
+    """
+    from tapmap.model.appinfo import appinfo_linux
+
+    options: list[dict[str, Any]] = []
+
+    def create_backend(**kwargs: Any) -> object:
+        """Record the backend options and return a stand-in backend."""
+        options.append(kwargs)
+        return object()
+
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr(appinfo_linux, "LinuxAppInfoBackend", create_backend)
+
+    AppInfo(tmp_path, is_docker=is_docker).close()
+
+    assert options == [expected_options]
 
 
 # --- AppInfo: disabled mode (no backend available) ---
@@ -165,11 +201,20 @@ class _FakeBackend:
         self.block = block
         self.identity_calls: list[str] = []
         self.verification_calls: list[str] = []
+        self.verification_filesystem_keys: list[str | None] = []
+        self.filesystem_keys: dict[int, str] = {}
         self.fail_verification = False
 
-    def resolve_identity(self, exe_path: str) -> ApplicationMetadata:
+    def filesystem_key(self, pid: int | None) -> str | None:
+        """Return the key configured for pid, or None for TapMap's own filesystem."""
+        return self.filesystem_keys.get(pid) if pid is not None else None
+
+    def resolve_identity(self, exe_path: str, filesystem_key: str | None) -> ApplicationMetadata:
+        """Record the call and name the result after the file and its filesystem."""
         self.identity_calls.append(exe_path)
         name = os.path.splitext(os.path.basename(exe_path))[0]
+        if filesystem_key is not None:
+            name = f"{name}@{filesystem_key}"
         return ApplicationMetadata(
             name=name,
             creator="Some Vendor" if not self.defer else None,
@@ -179,9 +224,11 @@ class _FakeBackend:
         )
 
     def resolve_verification(
-        self, exe_path: str, identity: ApplicationMetadata
+        self, exe_path: str, filesystem_key: str | None, identity: ApplicationMetadata
     ) -> ApplicationMetadata:
+        """Record the call and return VERIFIED, optionally blocking or raising first."""
         self.verification_calls.append(exe_path)
+        self.verification_filesystem_keys.append(filesystem_key)
         if self.block is not None:
             self.block.wait(timeout=5)
         if self.fail_verification:
@@ -196,7 +243,8 @@ class _FakeBackend:
 
 
 def _install_fake_backend(monkeypatch: pytest.MonkeyPatch, backend: _FakeBackend) -> None:
-    monkeypatch.setattr(AppInfo, "_select_backend", lambda self, path: backend)
+    """Make every AppInfo created in the test use backend."""
+    monkeypatch.setattr(AppInfo, "_select_backend", lambda self, path, **_options: backend)
 
 
 def test_lookup_defers_and_returns_pending_immediately(
@@ -313,7 +361,7 @@ def test_run_verification_failure_produces_terminal_unknown_and_logs(
 def test_resolved_for_returns_only_terminal_entries(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """resolved_for() omits pending/unseen exe paths and never triggers new work."""
+    """resolved_for() omits pending/unseen applications and never triggers new work."""
     block = threading.Event()
     backend = _FakeBackend(defer=True, block=block)
     _install_fake_backend(monkeypatch, backend)
@@ -321,7 +369,7 @@ def test_resolved_for_returns_only_terminal_entries(
 
     app_info.lookup("/apps/pending.exe")
 
-    result = app_info.resolved_for(["/apps/pending.exe", "/apps/never_seen.exe"])
+    result = app_info.resolved_for([(None, "/apps/pending.exe"), (None, "/apps/never_seen.exe")])
 
     assert result == {}
     assert backend.identity_calls == ["/apps/pending.exe"]  # resolved_for triggered nothing new
@@ -329,9 +377,9 @@ def test_resolved_for_returns_only_terminal_entries(
     block.set()
     app_info._executor.shutdown(wait=True)  # type: ignore[union-attr]
 
-    result = app_info.resolved_for(["/apps/pending.exe", "/apps/never_seen.exe"])
-    assert set(result) == {"/apps/pending.exe"}
-    assert result["/apps/pending.exe"].verification_status == VerificationStatus.VERIFIED
+    result = app_info.resolved_for([(None, "/apps/pending.exe"), (None, "/apps/never_seen.exe")])
+    assert set(result) == {(None, "/apps/pending.exe")}
+    assert result[(None, "/apps/pending.exe")].verification_status == VerificationStatus.VERIFIED
 
 
 def test_close_shuts_down_executor_without_blocking(
@@ -368,3 +416,75 @@ def test_enrich_flattens_pending_verification_status_as_none(
     assert conn["app_name"] == "foo"
 
     app_info._executor.shutdown(wait=True)  # type: ignore[union-attr]
+
+
+def test_lookup_caches_the_same_exe_path_separately_per_filesystem(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One exe path in two foreign filesystems and TapMap's own is resolved three times."""
+    backend = _FakeBackend(defer=True)
+    _install_fake_backend(monkeypatch, backend)
+    app_info = AppInfo(tmp_path)
+
+    names = [
+        app_info.lookup("/usr/bin/curl", "fs-a").name,
+        app_info.lookup("/usr/bin/curl", "fs-b").name,
+        app_info.lookup("/usr/bin/curl").name,
+        app_info.lookup("/usr/bin/curl", "fs-a").name,
+    ]
+    app_info._executor.shutdown(wait=True)  # type: ignore[union-attr]
+
+    assert names == ["curl@fs-a", "curl@fs-b", "curl", "curl@fs-a"]
+    assert len(backend.identity_calls) == 3
+    assert set(backend.verification_filesystem_keys) == {None, "fs-a", "fs-b"}
+    assert app_info.lookup("/usr/bin/curl", "fs-b").name == "curl@fs-b"
+
+
+def test_resolved_for_keeps_filesystems_separate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """resolved_for() returns each filesystem's own result, keyed by the caller's exe path."""
+    backend = _FakeBackend(defer=False)
+    _install_fake_backend(monkeypatch, backend)
+    app_info = AppInfo(tmp_path)
+
+    app_info.lookup("/usr/bin/curl", "fs-a")
+    app_info.lookup("/usr/bin/curl", "fs-b")
+    result = app_info.resolved_for(
+        [("fs-a", "/usr/bin/curl"), ("fs-b", "/usr/bin/curl"), (None, "/usr/bin/curl")]
+    )
+
+    assert {key: metadata.name for key, metadata in result.items()} == {
+        ("fs-a", "/usr/bin/curl"): "curl@fs-a",
+        ("fs-b", "/usr/bin/curl"): "curl@fs-b",
+    }
+
+
+def test_enrich_resolves_each_connection_in_its_process_filesystem(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """enrich() resolves and records each connection's filesystem key from its integer pid."""
+    backend = _FakeBackend(defer=False)
+    backend.filesystem_keys = {101: "fs-a"}
+    _install_fake_backend(monkeypatch, backend)
+    app_info = AppInfo(tmp_path)
+
+    conns = [
+        {"exe": "/usr/bin/curl", "pid": 101},
+        {"exe": "/usr/bin/curl", "pid": None},
+        {"exe": "/usr/bin/curl"},
+    ]
+    app_info.enrich(conns)
+
+    assert [conn["app_name"] for conn in conns] == ["curl@fs-a", "curl", "curl"]
+    assert [conn["app_filesystem_key"] for conn in conns] == ["fs-a", None, None]
+
+
+def test_filesystem_key_is_none_without_a_backend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without a backend, every process refers to TapMap's own filesystem."""
+    monkeypatch.setattr("platform.system", lambda: "FreeBSD")
+    app_info = AppInfo(tmp_path)
+
+    assert app_info.filesystem_key(101) is None

@@ -2,7 +2,7 @@
 
 TapMap can publish new Significant Connections to an MQTT broker.
 
-MQTT notifications are optional and are enabled when an MQTT connection is configured.
+MQTT notifications are optional and are enabled when an MQTT connection is configured. **Notifications (N)** does not affect MQTT notifications.
 
 ## Configure MQTT
 
@@ -31,6 +31,8 @@ tapmap/significant_connections
 ```
 
 Using authentication without TLS sends the MQTT credentials without encryption. TapMap warns before saving this configuration.
+
+Restart TapMap after changing the MQTT configuration.
 
 ## Notification behavior
 

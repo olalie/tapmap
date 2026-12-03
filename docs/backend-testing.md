@@ -100,6 +100,8 @@ Conclusion:
 - SYS_PTRACE did not provide additional process information in this setup
 - not required for the current backend
 
+Note: for later Docker results, see [Docker (Linux host)](#docker-linux-host).
+
 ---
 
 ## macOS (native)
@@ -165,6 +167,8 @@ Conclusion:
 - process-to-socket mapping is not available
 - suitable for network visualization, not for process inspection
 
+Note: later testing on Ubuntu 24.04 showed that process metadata for host processes becomes available when the container runs as root with `--pid host`, `--cap-add=SYS_PTRACE` and `--security-opt apparmor=unconfined`. `SYS_PTRACE` alone was not sufficient with the default AppArmor profile. These options reduce isolation between the container and the host. See [Docker](docker.md#process-information).
+
 ### psutil vs ss (Docker, Linux)
 
 - no meaningful difference was observed
@@ -214,9 +218,9 @@ Conclusion:
 - Linux requires root for full process metadata
 - lsof is the preferred backend for macOS
 - socket coverage is consistent on Windows and Linux, but not on macOS where UDP coverage improves with root
-- Docker on Linux can be used for network visualization only
+- Docker on Linux can be used for network visualization; process metadata for host processes requires additional privileges (see [Docker](docker.md#process-information))
 - Docker on macOS and Windows is not usable for host network data in this application
-- SYS_PTRACE did not improve process visibility in tested Linux setups
+- SYS_PTRACE alone did not improve process visibility in tested Linux setups
 
 The application can rely on TCP and UDP data alone for map and service point visualization.
 

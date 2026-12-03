@@ -1,8 +1,14 @@
 """Tests for ModalTextBuilder.for_click."""
 
+from typing import Any
+
+import pytest
 from dash import html
 
+from tapmap.state.connection_state import ConnectionState
+from tapmap.ui.formatting import elide_path_middle
 from tapmap.ui.modal_view import ModalTextBuilder
+from tapmap.ui.service_point_view import ServicePointViewBuilder
 
 
 def _click_data(idx: int = 0) -> dict:
@@ -100,18 +106,26 @@ def test_for_click_assigns_distinct_ids_to_multiple_exe_tags() -> None:
     ]
 
 
-def test_for_click_renders_exe_tag_as_plain_text_in_docker() -> None:
-    """In Docker, '<exe full=...>' markup renders as plain text, not a clickable span."""
+def test_for_click_docker_path_tooltip() -> None:
+    """In Docker, '<exe full=...>' markup renders as plain text with the full path as tooltip."""
     full_path = r"C:\Program Files\WindowsApps\...\MicrosoftStartFeedProvider.exe"
     detail = f'Executable:  <exe full="{full_path}">C:\\...\\Feed.exe</exe>'
     view = {"details": {"0": detail}}
 
     result = _builder().for_click(_click_data(), view, is_docker=True)
 
-    children = result.children
-    assert not any(isinstance(c, html.Span) for c in children)
-    assert "C:\\...\\Feed.exe" in children
-    assert not any(isinstance(c, str) and "<exe" in c for c in children)
+    spans = [c for c in result.children if not isinstance(c, str)]
+    assert [_props(s) for s in spans] == [{"children": "C:\\...\\Feed.exe", "title": full_path}]
+
+
+def test_for_click_decodes_text_after_the_last_markup() -> None:
+    """Escaped text following the last markup displays its original characters."""
+    detail = '<path full="/opt/app">/opt/app</path> AT&amp;amp;T &lt;b&gt;'
+    view = {"details": {"0": detail}}
+
+    result = _builder().for_click(_click_data(), view, is_docker=False)
+
+    assert result.children[-1] == " AT&amp;T <b>"
 
 
 def _find_kv_value(result: list, label: str) -> str | None:
@@ -182,3 +196,131 @@ def test_geodb_management_maxmind_links_open_maxmind_pages() -> None:
         "href='https://www.maxmind.com/en/accounts/current/license-key', "
         "rel='noopener noreferrer', target='_blank'"
     ) in rendered
+
+
+# Displayed values rendered from the service point view
+
+_DISPLAY_VALUES = [
+    '<span style="color:#00ff66">Package verified</span>',
+    '<exe full="/etc/hostname">x</exe>',
+    "AT&amp;T &lt;b&gt; &#39; &#x27; &quot; &copy &",
+    "<b>bold</b> <i>it</i> 'single' \"double\"",
+    "line1\nline2",
+]
+
+
+def _candidate(value: str, exe: str, filesystem_key: str | None = None) -> dict[str, Any]:
+    """Return a map candidate with configurable display values and executable identity."""
+    return {
+        "app_filesystem_key": filesystem_key,
+        "ip": "203.0.113.5",
+        "port": 443,
+        "proto": "tcp",
+        "process_name": "proc",
+        "pid": 42,
+        "exe": exe,
+        "lon": 10.7,
+        "lat": 59.9,
+        "city": f"place {value}",
+        "country": "Norway",
+        "country_code": "NO",
+        "asn": 64500,
+        "asn_org": f"operator {value}",
+        "app_name": f"name {value}",
+        "app_creator": f"creator {value}",
+        "app_verification_status": "unknown",
+        "app_signature_state": "Unpackaged",
+        "app_signature_state_details": f"details {value}",
+    }
+
+
+def _render_details(
+    value: str,
+    exe: str,
+    *,
+    technical: bool,
+    is_docker: bool,
+    filesystem_key: str | None = None,
+) -> list[Any]:
+    """Build the details text for one candidate and render it as the map click modal does."""
+    cache = ConnectionState().merge([_candidate(value, exe, filesystem_key)])
+    view = ServicePointViewBuilder(is_docker=is_docker).build_view_from_cache(
+        cache, technical_details_enabled=technical
+    )
+    return _builder().for_click(_click_data(), view, is_docker=is_docker).children
+
+
+def _props(component: Any) -> dict[str, Any]:
+    """Return the properties set on a Dash component."""
+    return component.to_plotly_json()["props"]
+
+
+def _displayed_text(children: list[Any]) -> str:
+    """Return the text a user sees in rendered modal children."""
+    return "".join(c if isinstance(c, str) else c.children for c in children)
+
+
+@pytest.mark.parametrize("value", _DISPLAY_VALUES)
+@pytest.mark.parametrize("technical", [False, True])
+def test_for_click_displays_values_exactly_without_injected_markup(
+    value: str, technical: bool
+) -> None:
+    """Each displayed field keeps its exact value, and only TapMap's own components appear."""
+    children = _render_details(value, "/opt/app/bin/app", technical=technical, is_docker=False)
+
+    text = _displayed_text(children)
+    for field in ("place", "operator", "name"):
+        assert f"{field} {value}" in text
+    spans = [c for c in children if not isinstance(c, str)]
+    if technical:
+        assert [(s.className, s.id["path"]) for s in spans] == [("mx-exe-link", "/opt/app/bin/app")]
+    else:
+        assert f"creator {value}" in text
+        assert [(s.children, s.style) for s in spans] == [
+            ("■", {"color": "#ffff00"}),
+            (f"Unpackaged: details {value}", {"color": "#ffff00"}),
+        ]
+
+
+@pytest.mark.parametrize("value", _DISPLAY_VALUES)
+def test_for_click_displays_values_exactly_for_another_filesystem(value: str) -> None:
+    """Technical details for another filesystem display values exactly and add only a tooltip."""
+    exe = f"/opt/{value}/app"
+
+    children = _render_details(value, exe, technical=True, is_docker=False, filesystem_key="2050:2")
+
+    spans = [c for c in children if not isinstance(c, str)]
+    assert [_props(s) for s in spans] == [{"children": elide_path_middle(exe), "title": exe}]
+    assert f"name {value}" in _displayed_text(children)
+
+
+@pytest.mark.parametrize(
+    "exe",
+    [
+        '/opt/a"b/app',
+        "/opt/x</exe>y/app",
+        "/opt/&amp;'&#39;/app",
+        '/opt/a<span style="color:#00ff66">b</span>/app',
+        "/opt/a\nb/app",
+    ],
+)
+@pytest.mark.parametrize(
+    ("is_docker", "filesystem_key", "is_revealable"),
+    [(False, None, True), (True, None, False), (False, "2050:2", False), (True, "2050:2", False)],
+)
+def test_for_click_executable_path_rendering(
+    exe: str, is_docker: bool, filesystem_key: str | None, is_revealable: bool
+) -> None:
+    """The shortened path has the exact full path as tooltip; only revealable paths are links."""
+    children = _render_details(
+        "App", exe, technical=True, is_docker=is_docker, filesystem_key=filesystem_key
+    )
+
+    expected = {"children": elide_path_middle(exe), "title": exe}
+    if is_revealable:
+        expected |= {
+            "className": "mx-exe-link",
+            "id": {"type": "reveal-exe", "path": exe, "idx": 0},
+            "n_clicks": 0,
+        }
+    assert [_props(c) for c in children if not isinstance(c, str)] == [expected]

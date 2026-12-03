@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from html import unescape
 from typing import Any
 
 from dash import dcc, html
@@ -25,9 +26,12 @@ from .help_view import render_help
 from .tables import ColumnSpec, build_table, cell
 from .unmapped_view import render_unmapped
 
+# DOTALL: escaped values may still contain newlines, e.g. in executable paths.
 _EMBEDDED_MARKUP_RE = re.compile(
     r'<span style="color:(?P<color>#[0-9a-fA-F]{6})">(?P<glyph>.*?)</span>'
     r'|<exe full="(?P<exe_path>[^"]*)">(?P<exe_text>.*?)</exe>'
+    r'|<path full="(?P<full_path>[^"]*)">(?P<path_text>.*?)</path>',
+    re.DOTALL,
 )
 
 
@@ -144,17 +148,9 @@ class ModalTextBuilder:
 
     @staticmethod
     def _render_embedded_markup(text: str, *, is_docker: bool) -> list[Any]:
-        """Split text on embedded cache-view markup into real Dash components.
+        """Render escaped detail text with embedded markup as Dash components.
 
-        Detail strings from the cache view carry inline color markup
-        ('<span style="color:...">text</span>'), used for both the
-        verification-status-color bullet and the verification status text, and, in the Technical
-        Details view, click-to-reveal executable paths
-        ('<exe full="...">display</exe>'). html.Pre renders string children as
-        plain text, so this markup is rendered as real components - carrying a
-        native tooltip and a click target for the executable case - instead of
-        literal tag text. In Docker there is no file manager to reveal an
-        executable in, so exe markup renders as plain text instead.
+        Executable paths include tooltips and are clickable where supported.
         """
         parts: list[Any] = []
         pos = 0
@@ -162,17 +158,26 @@ class ModalTextBuilder:
 
         for m in _EMBEDDED_MARKUP_RE.finditer(text):
             if m.start() > pos:
-                parts.append(text[pos : m.start()])
+                parts.append(unescape(text[pos : m.start()]))
 
             if m.group("color") is not None:
-                parts.append(html.Span(m.group("glyph"), style={"color": m.group("color")}))
+                parts.append(
+                    html.Span(unescape(m.group("glyph")), style={"color": m.group("color")})
+                )
+            elif m.group("full_path") is not None:
+                parts.append(
+                    html.Span(unescape(m.group("path_text")), title=unescape(m.group("full_path")))
+                )
             elif is_docker:
-                parts.append(m.group("exe_text"))
+                # Docker has no file manager.
+                parts.append(
+                    html.Span(unescape(m.group("exe_text")), title=unescape(m.group("exe_path")))
+                )
             else:
-                exe_path = m.group("exe_path")
+                exe_path = unescape(m.group("exe_path"))
                 parts.append(
                     html.Span(
-                        m.group("exe_text"),
+                        unescape(m.group("exe_text")),
                         title=exe_path,
                         className="mx-exe-link",
                         id={"type": "reveal-exe", "path": exe_path, "idx": exe_index},
@@ -183,7 +188,7 @@ class ModalTextBuilder:
 
             pos = m.end()
 
-        parts.append(text[pos:])
+        parts.append(unescape(text[pos:]))
         return parts
 
     @classmethod

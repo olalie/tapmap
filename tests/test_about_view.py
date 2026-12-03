@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from dash import html
 
 from tapmap.ui.about_view import render_about
@@ -117,6 +118,22 @@ def test_desktop_notifications_shows_not_available_when_channel_missing() -> Non
     rows = _kv_rows(_section_table(result, "Notifications"))
 
     assert rows["Desktop notifications"] == "Not available"
+
+
+@pytest.mark.parametrize(("notifications_enabled", "expected"), [(True, "On"), (False, "Off")])
+def test_docker_shows_docker_log_notifications_instead_of_desktop_notifications(
+    notifications_enabled: bool, expected: str
+) -> None:
+    """Verify Docker shows the toggle state as Docker log notifications without a desktop row."""
+    result = _render(
+        is_docker=True,
+        desktop_notifications_available=False,
+        notifications_enabled=notifications_enabled,
+    )
+    rows = _kv_rows(_section_table(result, "Notifications"))
+
+    assert rows["Docker log notifications"] == expected
+    assert "Desktop notifications" not in rows
 
 
 def test_notifications_section_shows_broker_topic_and_tls_when_configured() -> None:

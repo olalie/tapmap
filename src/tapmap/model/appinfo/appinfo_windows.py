@@ -79,7 +79,11 @@ class WindowsAppInfoBackend:
         """
         windows_signature_info.load(security_extensions_dir)
 
-    def resolve_identity(self, exe_path: str) -> ApplicationMetadata:
+    def filesystem_key(self, pid: int | None) -> str | None:
+        """Return None: executable paths always refer to TapMap's own filesystem."""
+        return None
+
+    def resolve_identity(self, exe_path: str, filesystem_key: str | None) -> ApplicationMetadata:
         """Resolve name/creator for one executable path (uncached).
 
         Always defers verification_status to resolve_verification().
@@ -100,7 +104,7 @@ class WindowsAppInfoBackend:
         )
 
     def resolve_verification(
-        self, exe_path: str, identity: ApplicationMetadata
+        self, exe_path: str, filesystem_key: str | None, identity: ApplicationMetadata
     ) -> ApplicationMetadata:
         """Resolve code-signing verification for one executable path.
 

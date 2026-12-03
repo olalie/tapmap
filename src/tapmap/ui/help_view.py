@@ -268,7 +268,7 @@ def render_help() -> list[Any]:
                         html.Tr(
                             [
                                 html.Td("N"),
-                                html.Td("Toggle desktop notifications (menu open)"),
+                                html.Td("Toggle notifications (menu open)"),
                                 html.Td("Option"),
                             ]
                         ),
@@ -362,9 +362,10 @@ def render_help() -> list[Any]:
             ]
         ),
         html.P(
-            "TapMap identifies the process handling each connection. If an application uses "
-            "a separate helper, runtime, or interpreter, TapMap may identify that process "
-            "rather than the application that launched it."
+            "When process information is available, TapMap identifies the process handling "
+            "the connection. Process information depends on TapMap's privileges. If an "
+            "application uses a separate helper, runtime, or interpreter, TapMap may identify "
+            "that process rather than the application that launched it."
         ),
         html.H3("Application verification"),
         html.Table(
@@ -475,7 +476,7 @@ def render_help() -> list[Any]:
         html.P("Missing historical verification status is shown as Unknown."),
         html.P("TapMap keeps the most recent 500 Significant Connections."),
         html.P(
-            "Desktop and MQTT notifications start after 7 active Insights days by default. "
+            "Notifications start after 7 active Insights days by default. "
             "Significant Connections are recorded during the learning period."
         ),
         html.H3("Desktop notifications"),
@@ -483,10 +484,18 @@ def render_help() -> list[Any]:
             "Desktop notifications are enabled by default on Windows, Linux, and macOS. "
             "Use Notifications (N) in the INSIGHTS menu to turn them on or off."
         ),
+        html.H3("Docker log notifications"),
+        html.P(
+            "In Docker, notifications are written to the container log instead, as lines "
+            "starting with TAPMAP NOTIFICATION:. They are enabled by default. "
+            "Use Notifications (N) in the INSIGHTS menu to turn them on or off."
+        ),
         html.H3("MQTT notifications"),
         html.P(
             "TapMap can publish new Significant Connections to an MQTT broker. "
-            "Configure MQTT with tapmap --configure-mqtt."
+            "Configure MQTT with tapmap --configure-mqtt. "
+            "For Docker, see the Docker documentation. "
+            "Notifications (N) does not affect MQTT notifications."
         ),
         html.H2("Unmapped public services (missing geolocation)"),
         html.P(
@@ -718,6 +727,7 @@ def render_help() -> list[Any]:
                     "Desktop notifications are delivered through the operating system's local "
                     "notification system."
                 ),
+                html.Li("In Docker, notifications are written to the container log."),
                 html.Li(
                     "If MQTT notifications are configured, new notification-eligible Significant "
                     "Connection data is published to the configured MQTT broker."

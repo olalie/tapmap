@@ -1,10 +1,33 @@
 # Unreleased
 
+### Features
+- In Docker, TapMap now writes log messages to the container log (stderr), in addition to `tapmap.log`.
+- In Docker, TapMap now writes notifications for new Significant Connections to the container log (stdout), prefixed with `TAPMAP NOTIFICATION:` and controlled by **Notifications (N)**.
+- On Linux, TapMap now identifies Snap applications using information from snapd, natively and in Docker with the process information options. Verification requires a matching Snap Store revision assertion issued to a verified publisher. Applications whose names change as a result, such as App Center, may be reported once as a new application.
+
+### Improvements
+- The default Docker configuration no longer uses the host PID namespace (`--pid host`). Process names for host processes remain available as an explicit option.
+- Linux application verification now compares the executable with its recorded package checksum, independently of configured APT repositories.
+- Linux application information is read directly from the package database instead of running `dpkg` commands, which makes it faster.
+- In map Technical Details, hovering over an executable path now shows the full path in Docker and for executables in other filesystems.
+
 ### Fixes
 - Reduced Docker image size by excluding release installers from the build context.
+- Fixed incorrect Linux verification failures caused by package integrity check timeouts.
+- Fixed incorrect Linux application identification and verification when observed processes use a different filesystem from TapMap.
+- Fixed Significant Connections from a previous session receiving verification results from the current session. Verification that had not completed when TapMap stopped is now shown as Unknown.
+- Fixed application information for sandboxed processes of Linux applications such as Visual Studio Code, natively and in Docker with the process information options.
+- Fixed Linux application information for processes whose running executable differs from the file at its path, for example after a package upgrade. Such applications are now shown as Unknown until restarted.
+- Fixed incorrect display of application information and process names in map details and hover text, and of executable paths in map details, when they contain special characters.
 
 ### Documentation
 - Added instructions for persistent environment variables on Windows and Linux, covering both manual launch and automatic startup.
+- Documented Docker Compose with the published image, logs, notifications, time zone (`TZ`), network visibility, and the security implications of the process information options.
+- Corrected the Docker MQTT configuration command.
+- Qualified the Docker results in Backend Testing.
+- Listed supported architectures, including ARM64 for the Docker image.
+- Described what Linux application verification shows and what it does not show.
+- Described application information in Docker.
 
 ## 1.14.7 - 2026-11-24
 

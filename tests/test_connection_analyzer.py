@@ -292,7 +292,7 @@ def test_verification_backfill_does_not_suppress_a_later_verification_failed_eve
 
     significant_connections.refresh_resolved_applications(
         {
-            "/opt/app.exe": {
+            (None, "/opt/app.exe"): {
                 "app_creator": "Vendor Inc.",
                 "app_verification_status": "failed",
                 "app_signature_state": "Unsigned",

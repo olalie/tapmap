@@ -9,6 +9,9 @@ from typing import Any
 
 _SCHEMA_VERSION = 1
 
+# Filesystem keys are not stable across TapMap sessions.
+_SESSION_ONLY_FIELDS = frozenset({"app_filesystem_key"})
+
 
 def load_significant_connections(path: Path) -> list[dict[str, Any]]:
     """Load Significant Connections events from a JSON file.
@@ -41,20 +44,24 @@ def load_significant_connections(path: Path) -> list[dict[str, Any]]:
 
 
 def save_significant_connections(path: Path, events: list[dict[str, Any]]) -> None:
-    """Save Significant Connections events to a JSON file.
+    """Save Significant Connections events to a JSON file, without session-only fields.
 
     Args:
         path: Path to the significant_connections file.
-        events: List of event dicts, oldest first.
+        events: List of event dicts, oldest first. Not modified.
 
     Raises:
         OSError: If the file cannot be written or replaced.
     """
     tmp_path = path.with_suffix(".tmp")
+    persisted_events = [
+        {key: value for key, value in event.items() if key not in _SESSION_ONLY_FIELDS}
+        for event in events
+    ]
 
     with tmp_path.open("w", encoding="utf-8") as f:
         json.dump(
-            {"schema_version": _SCHEMA_VERSION, "events": events},
+            {"schema_version": _SCHEMA_VERSION, "events": persisted_events},
             f,
             ensure_ascii=False,
             indent=2,

@@ -20,7 +20,7 @@ A desktop notification shows:
 
 The notification alerts you to a new Significant Connection. Open TapMap and view **Significant Connections** to inspect the event and its details.
 
-Desktop notifications are not available when running TapMap in Docker. MQTT can be used for notifications in Docker.
+In Docker, notifications are written to the container log instead of being displayed as desktop notifications. MQTT notifications are also supported. See [Docker](docker.md#notifications).
 
 ## Windows
 

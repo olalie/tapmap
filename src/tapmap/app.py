@@ -106,6 +106,7 @@ from .mqtt_cli import run_configure_mqtt
 from .mqtt_config import load_mqtt_config, mqtt_config_path
 from .notifications.channel import NotificationChannel, dispatch_notification
 from .notifications.desktop import create_desktop_notification_channel
+from .notifications.docker_log import DockerLogNotificationChannel
 from .notifications.mqtt import create_mqtt_channel
 from .runtime import AppMeta, RuntimeContext, build_runtime
 from .tray import create_tray_icon
@@ -213,7 +214,10 @@ class TapMap:
         self.model = Model(
             netinfo=NetInfo(),
             geoinfo=GeoInfo(data_dir=self.runtime.geo_data_dir),
-            appinfo=AppInfo(security_extensions_dir=self.runtime.security_extensions_dir),
+            appinfo=AppInfo(
+                security_extensions_dir=self.runtime.security_extensions_dir,
+                is_docker=self.runtime.is_docker,
+            ),
         )
 
         self._public_ip_cached: str | None = None
@@ -261,9 +265,18 @@ class TapMap:
                 enabled=self.settings.desktop_notifications,
             )
         )
+        self.docker_log_notification_channel = (
+            DockerLogNotificationChannel(enabled=self.settings.desktop_notifications)
+            if self.runtime.is_docker
+            else None
+        )
         self.notification_channels: list[NotificationChannel] = [
             channel
-            for channel in (self.mqtt_channel, self.desktop_notification_channel)
+            for channel in (
+                self.mqtt_channel,
+                self.desktop_notification_channel,
+                self.docker_log_notification_channel,
+            )
             if channel is not None
         ]
         self.connection_analyzer = ConnectionAnalyzer(
@@ -639,9 +652,9 @@ class TapMap:
     def _refresh_pending_app_verifications(self) -> None:
         """Backfill completed AppInfo verification results without starting new AppInfo work."""
         pending = (
-            self.connection_state.pending_exe_paths()
-            | self.unmapped_state.pending_exe_paths()
-            | self.significant_connections.pending_exe_paths()
+            self.connection_state.pending_application_keys()
+            | self.unmapped_state.pending_application_keys()
+            | self.significant_connections.pending_application_keys()
         )
         if not pending:
             return
@@ -651,7 +664,7 @@ class TapMap:
             return
 
         fields = {
-            exe: {
+            application_key: {
                 "app_creator": metadata.creator,
                 "app_verification_status": (
                     metadata.verification_status.value
@@ -661,7 +674,7 @@ class TapMap:
                 "app_signature_state": metadata.signature_state,
                 "app_signature_state_details": metadata.signature_state_details,
             }
-            for exe, metadata in resolved.items()
+            for application_key, metadata in resolved.items()
         }
         self.connection_state.refresh_resolved_applications(fields)
         self.unmapped_state.refresh_resolved_applications(fields)
@@ -1499,6 +1512,8 @@ class TapMap:
             self._save_settings()
             if self.desktop_notification_channel is not None:
                 self.desktop_notification_channel.enabled = new_value
+            if self.docker_log_notification_channel is not None:
+                self.docker_log_notification_channel.enabled = new_value
 
             class_name = "mx-btn mx-btn--menu mx-btn--toggle"
             if new_value:
@@ -2022,7 +2037,9 @@ class TapMap:
                 self.significant_connections_path, exc
             )
             significant_connections_items = []
-        self.significant_connections = SignificantConnections(significant_connections_items)
+        self.significant_connections = SignificantConnections.from_previous_session(
+            significant_connections_items
+        )
 
     def _preserve_unloadable_history(self, path: Path, reason: ValueError | OSError) -> bool:
         """Back up a corrupt history file and log why it was not loaded.

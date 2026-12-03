@@ -109,12 +109,17 @@ def render_about(
         auto_geo=auto_geo,
     )
 
-    if not desktop_notifications_available:
-        desktop_notifications_display = "Not available"
-    elif notifications_enabled:
-        desktop_notifications_display = "On"
+    if is_docker:
+        toggled_notifications_label = "Docker log notifications"
     else:
-        desktop_notifications_display = "Off"
+        toggled_notifications_label = "Desktop notifications"
+
+    if not is_docker and not desktop_notifications_available:
+        toggled_notifications_display = "Not available"
+    elif notifications_enabled:
+        toggled_notifications_display = "On"
+    else:
+        toggled_notifications_display = "Off"
 
     notification_rows: list[tuple[str, str]] = [
         (
@@ -123,7 +128,7 @@ def render_about(
             if isinstance(notification_learning_days, int)
             else "-",
         ),
-        ("Desktop notifications", desktop_notifications_display),
+        (toggled_notifications_label, toggled_notifications_display),
         ("MQTT configured", "Yes" if mqtt_configured else "No"),
     ]
     if mqtt_configured:

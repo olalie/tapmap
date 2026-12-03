@@ -2,7 +2,7 @@
 
 ## Overview
 
-TapMap observes established network connections on your computer and identifies the IP addresses, ports, processes, process IDs (PIDs), and executables involved.
+TapMap observes established network connections on your computer and identifies the IP addresses and ports involved. When process information is available, TapMap also identifies the processes, process IDs (PIDs), and executables.
 
 A summary of the applications using a service is shown when you hover over a service point on the map. Click the service point to see the location, network operators, connections, and applications involved.
 
@@ -41,6 +41,8 @@ Instead, it uses information available from the operating system to verify the a
 
 A failed verification does not necessarily mean that an application is malicious, and an unknown status does not mean that it is unsafe.
 
+In Significant Connections, verification that has not completed when TapMap stops is shown as Unknown after restart.
+
 How applications are identified and verified differs between operating systems. The following sections describe how the application name, creator, and verification status are determined on Windows, macOS, and Linux, including the fallback mechanisms used when the preferred information is unavailable.
 
 ## Technical details
@@ -51,7 +53,11 @@ Enable **Technical details** from the **NETWORK** menu or press **T** to display
 - Process names and process IDs (PIDs)
 - Executable paths
 
-Executable paths are clickable and open the file location with the executable selected.
+Process names, PIDs, and executable paths are shown when process information is available.
+
+Long executable paths are shortened. Hovering over an executable path shows the full path.
+
+In desktop installations, executable paths in TapMap's own filesystem are clickable and open the file location with the executable selected. Paths in other or unavailable filesystems, and all executable paths in Docker, are not clickable.
 
 ## Windows
 
@@ -321,9 +327,13 @@ The color indicates the result of code-signature verification. It does not indic
 
 ## Linux
 
-On Linux, TapMap uses `psutil` to identify the process and executable behind a network connection. It then uses information from the Debian/Ubuntu package system to determine the application name, creator, and verification status.
+On Linux, TapMap uses `psutil` to identify the process and executable behind a network connection. It then uses information from the Debian/Ubuntu package system to determine the application name, creator, and verification status. For Snap applications, TapMap uses information from snapd instead, as described in [Snap applications](#snap-applications).
 
-Linux does not provide the same application verification model as Windows or macOS. The verification status is therefore based on package integrity and information from configured APT repositories, as described below.
+TapMap uses the package database (`/var/lib/dpkg`) of the filesystem the process runs in, when accessible. Application identification and verification depend on the available process information, package metadata, and executable files.
+
+For Docker, see [Docker](docker.md#application-information).
+
+Linux does not provide the same application verification model as Windows or macOS. The Debian/Ubuntu package system does not provide per-executable code-signing information comparable to Windows or macOS. The verification status is therefore based on the checksum recorded by the installed package, as described below.
 
 ### Application name
 
@@ -334,17 +344,17 @@ TapMap starts with the executable path reported by `psutil` and tries to identif
                 │
         executable path
                 │
-        os.path.realpath()
+            real path
                 │
                 ▼
-        dpkg -S <path>
+       package file lists
                 │
           package found?
            │          │
           no         yes
            │          │
            ▼          ▼
-   executable name   dpkg -L <package>
+   executable name   package file list
          NAME                │
                              ▼
                       .desktop file(s)
@@ -371,19 +381,18 @@ TapMap uses package metadata to identify the creator when the executable belongs
 ```text
         executable path
                │
-       os.path.realpath()
+           real path
                │
                ▼
-       dpkg -S <path>
+      package file lists
                │
          package found?
           │          │
          no         yes
           │          │
           ▼          ▼
-       Unknown    dpkg-query -W
-       CREATOR    -f=${Maintainer}
-                       │
+       Unknown    package status
+       CREATOR         │
                        ▼
                    Maintainer
                        │
@@ -401,59 +410,130 @@ TapMap does not use generic Ubuntu package maintainers as the application creato
 
 If no package owns the executable, the `Maintainer` field cannot be obtained, or the maintainer is a generic Ubuntu distribution maintainer, the creator is shown as **Unknown**.
 
-### Package integrity and APT repository
+### Package checksum
 
-TapMap uses package integrity and information from configured APT repositories to determine the color shown for an application.
+Installed Debian/Ubuntu packages can provide recorded MD5 checksums for their files. TapMap compares the executable with the checksum recorded for it by the installed package.
 
 ```text
         executable path
                │
-       os.path.realpath()
+           real path
                │
                ▼
-       dpkg -S <path>
+      package file lists
                │
     package owns executable?
           │          │
-         no         yes
+     no or not      yes
+     determined      │
           │          │
           ▼          ▼
-         🟡      dpkg -V <package>
-                     │
-           Does dpkg -V verify
-        the executable as unchanged?
-                 │          │
-                no         yes
-                 │          │
-                 ▼          ▼
-                🔴     apt-cache policy
-                         <package>
-                             │
-                  Is the installed version
-                     available from a
-                  configured APT repository?
-                       │          │
-                      no         yes
-                       │          │
-                       ▼          ▼
-                      🟡          🟢
+         🟡     package installed and
+                checksum recorded
+                for the executable?
+                  │          │
+                 no         yes
+                  │          │
+                  ▼          ▼
+                 🟡     executable readable?
+                          │          │
+                         no         yes
+                          │          │
+                          ▼          ▼
+                         🟡     executable matches
+                               the recorded checksum?
+                                  │          │
+                                 no         yes
+                                  │          │
+                                  ▼          ▼
+                                 🔴          🟢
 ```
 <table>
   <tr>
     <td>🟢</td>
-    <td>The executable is unchanged from the installed package, and the installed package version is available from a configured APT repository.</td>
+    <td>The executable matches the checksum recorded by the installed package.</td>
   </tr>
   <tr>
     <td>🔴</td>
-    <td>The executable belongs to an installed package, but the executable has been modified or cannot be verified against the installed package.</td>
+    <td>The executable does not match the checksum recorded by the installed package.</td>
   </tr>
   <tr>
     <td>🟡</td>
-    <td>TapMap cannot complete both checks. Either the executable does not belong to an installed package, or the installed package version is not available from a configured APT repository.</td>
+    <td>TapMap cannot compare the executable with a recorded checksum. The executable does not belong to an installed package, its package cannot be determined reliably, the package is not completely installed or records no valid checksum for it, or the executable cannot be read.</td>
   </tr>
 </table>
 
+A mismatch can also occur briefly while a package is being upgraded.
+
+A matching checksum indicates that the executable matches the checksum recorded by the installed package. It does not authenticate the publisher and does not show where the package was obtained. MD5 detects changes to the file, but does not protect against deliberate manipulation by someone with administrative access.
+
 The colors do not indicate whether an application is safe or malicious. For example, software installed outside the Debian/Ubuntu package system may be legitimate but will normally be shown in yellow.
+
+### Snap applications
+
+TapMap identifies executables that belong to a Snap revision. The executable must be located in `/snap/<name>/<revision>/`, that directory must be a read-only Snap image mounted by the system, and the process must run the executable from that image. TapMap uses the revision the process is running, which may differ from the currently installed revision.
+
+TapMap reads the Snap's information from snapd through its local socket. It does not contact the Snap Store.
+
+- **Application name**: the Snap's title, name, or instance name, in that order of preference.
+- **Creator**: the Snap's publisher when the running revision has a matching Snap Store assertion issued to that publisher. Otherwise, Unknown.
+
+```text
+        executable path
+               │
+               ▼
+     mounted Snap revision?
+          │          │
+         no         yes
+          │          │
+          ▼          ▼
+     Debian/Ubuntu   snapd information
+     package system    available?
+                      │          │
+                     no         yes
+                      │          │
+                      ▼          ▼
+                     🟡     installed from
+                           the Snap Store?
+                           │          │
+                          no         yes
+                           │          │
+                           ▼          ▼
+                          🟡     snapd holds the Snap Store
+                                revision assertion for the
+                                running revision, issued
+                                to the publisher?
+                                  │          │
+                                 no         yes
+                                  │          │
+                                  ▼          ▼
+                                 🟡     publisher verified
+                                        by the Snap Store?
+                                          │          │
+                                         no         yes
+                                          │          │
+                                          ▼          ▼
+                                         🟡          🟢
+```
+
+<table>
+  <tr>
+    <td>🟢</td>
+    <td>snapd holds the Snap Store revision assertion for the running revision, the assertion was issued to the Snap's publisher, and the Snap Store has verified the publisher's identity.</td>
+  </tr>
+  <tr>
+    <td>🟡</td>
+    <td>snapd information is unavailable, the revision was installed locally rather than from the Snap Store, no matching revision assertion is available, or the publisher is not verified by the Snap Store. Publishers that are not verified, including those marked with a star in the Snap Store, are shown as the creator when the revision assertion matches the publisher.</td>
+  </tr>
+</table>
+
+TapMap does not check the contents of the Snap itself. It relies on the checks snapd performs when it installs a revision, and only reads the results that snapd provides. TapMap never shows a Snap application as Failed.
+
+A verified publisher means that the Snap Store has verified the publisher's identity. It does not mean that the Snap Store has reviewed the application or that the application is safe.
+
+If snapd information is unavailable when TapMap first identifies a Snap application, the application is shown under its Snap instance name with Unknown verification status. This result may remain cached for the rest of the TapMap session.
+
+In Docker, TapMap identifies Snap applications on the host when the process information options are used. See [Docker](docker.md#application-information).
 
 ## Unknown applications
 
@@ -465,6 +545,7 @@ This can occur when:
 - The application is not installed through the operating system's package system.
 - Publisher, package, bundle, or signature information is unavailable.
 - The process has already exited before TapMap observes it.
+- On Linux, the process runs an executable that has since been replaced or removed, for example by a package upgrade. This lasts until the application is restarted.
 
 An unknown application or yellow verification status should therefore not by itself be interpreted as suspicious.
 
@@ -472,8 +553,8 @@ An unknown application or yellow verification status should therefore not by its
 
 Application information depends on information made available by the operating system.
 
-Each network connection is attributed to the operating system process holding it. If an application uses a separate helper, runtime, or interpreter for the connection, such as Python, Node.js, or Bun, TapMap may identify that process rather than the application that launched it.
+When process information is available, a network connection is attributed to the operating system process holding it. If an application uses a separate helper, runtime, or interpreter for the connection, such as Python, Node.js, or Bun, TapMap may identify that process rather than the application that launched it.
 
 TapMap does not maintain its own database of verified applications and does not decide whether software is safe or malicious.
 
-The displayed verification status describes the result of operating system verification and should be considered together with the other application information shown by TapMap.
+The displayed verification status is based on information from the operating system and package systems and should be considered together with the other application information shown by TapMap.

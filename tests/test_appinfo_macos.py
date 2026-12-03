@@ -75,7 +75,7 @@ def test_resolve_identity_defers_for_macho_executable(monkeypatch) -> None:
     )
     monkeypatch.setattr(sig_info, "is_macho", lambda path: True)
 
-    identity = backend.resolve_identity("/Applications/Foo.app/Contents/MacOS/Foo")
+    identity = backend.resolve_identity("/Applications/Foo.app/Contents/MacOS/Foo", None)
 
     assert identity.name == "Foo"
     assert identity.creator is None
@@ -90,7 +90,7 @@ def test_resolve_identity_not_applicable_for_non_macho(monkeypatch) -> None:
     monkeypatch.setattr(bundle_info, "get_bundle_info", lambda path: {})
     monkeypatch.setattr(sig_info, "is_macho", lambda path: False)
 
-    identity = backend.resolve_identity("/opt/homebrew/bin/brew")
+    identity = backend.resolve_identity("/opt/homebrew/bin/brew", None)
 
     assert identity.verification_status == VerificationStatus.UNKNOWN
     assert identity.signature_state == "NotApplicable"
@@ -105,7 +105,7 @@ def test_resolve_identity_unknown_when_macho_check_fails(monkeypatch) -> None:
     monkeypatch.setattr(bundle_info, "get_bundle_info", lambda path: {})
     monkeypatch.setattr(sig_info, "is_macho", lambda path: None)
 
-    identity = backend.resolve_identity("/tmp/gone")
+    identity = backend.resolve_identity("/tmp/gone", None)
 
     assert identity.verification_status == VerificationStatus.UNKNOWN
     assert identity.signature_state is None
@@ -136,7 +136,7 @@ def test_resolve_verification_developer_signed_app(monkeypatch) -> None:
     monkeypatch.setattr(sig_info, "check_notarized", lambda path: False)
 
     metadata = backend.resolve_verification(
-        "/Applications/Foo.app/Contents/MacOS/Foo", _identity()
+        "/Applications/Foo.app/Contents/MacOS/Foo", None, _identity()
     )
 
     assert metadata.name == "Foo"
@@ -156,7 +156,7 @@ def test_resolve_verification_developer_signed_and_notarized_app(monkeypatch) ->
     monkeypatch.setattr(sig_info, "check_notarized", lambda path: True)
 
     metadata = backend.resolve_verification(
-        "/Applications/Foo.app/Contents/MacOS/Foo", _identity()
+        "/Applications/Foo.app/Contents/MacOS/Foo", None, _identity()
     )
 
     assert metadata.signature_state == "DeveloperSigned"
@@ -171,7 +171,7 @@ def test_resolve_verification_apple_system(monkeypatch) -> None:
     monkeypatch.setattr(sig_info, "check_signature", lambda path: ("AppleSystem", None, "Apple"))
     monkeypatch.setattr(sig_info, "check_notarized", lambda path: False)
 
-    metadata = backend.resolve_verification("/usr/bin/curl", _identity())
+    metadata = backend.resolve_verification("/usr/bin/curl", None, _identity())
 
     assert metadata.verification_status == VerificationStatus.VERIFIED
     assert metadata.creator == "Apple"
@@ -184,7 +184,7 @@ def test_resolve_verification_unknown_when_signature_check_fails_unexpectedly(mo
 
     monkeypatch.setattr(sig_info, "check_signature", lambda path: (None, None, None))
 
-    metadata = backend.resolve_verification("/tmp/whatever", _identity())
+    metadata = backend.resolve_verification("/tmp/whatever", None, _identity())
 
     assert metadata.verification_status == VerificationStatus.UNKNOWN
     assert metadata.signature_state is None
@@ -202,7 +202,7 @@ def test_resolve_verification_unrecognized_publisher_falls_back_to_unknown_creat
     )
     monkeypatch.setattr(sig_info, "check_notarized", lambda path: False)
 
-    metadata = backend.resolve_verification("/opt/homebrew/bin/tool", _identity())
+    metadata = backend.resolve_verification("/opt/homebrew/bin/tool", None, _identity())
 
     assert metadata.creator == "Unknown"
     assert metadata.verification_status == VerificationStatus.VERIFIED

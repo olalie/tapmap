@@ -38,7 +38,11 @@ def _get_best_app_name(exe_path: str, bundle_info: dict[str, str | None]) -> str
 class MacOSAppInfoBackend:
     """Resolve ApplicationMetadata using Info.plist, codesign and spctl."""
 
-    def resolve_identity(self, exe_path: str) -> ApplicationMetadata:
+    def filesystem_key(self, pid: int | None) -> str | None:
+        """Return None: executable paths always refer to TapMap's own filesystem."""
+        return None
+
+    def resolve_identity(self, exe_path: str, filesystem_key: str | None) -> ApplicationMetadata:
         """Resolve name for one executable path (uncached).
 
         Terminal for a file that isn't a Mach-O executable, or couldn't be
@@ -77,7 +81,7 @@ class MacOSAppInfoBackend:
         )
 
     def resolve_verification(
-        self, exe_path: str, identity: ApplicationMetadata
+        self, exe_path: str, filesystem_key: str | None, identity: ApplicationMetadata
     ) -> ApplicationMetadata:
         """Resolve code-signing verification for one Mach-O executable path.
 

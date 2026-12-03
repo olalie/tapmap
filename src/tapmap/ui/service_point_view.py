@@ -6,15 +6,17 @@ accumulated per-service cache owned by ConnectionState.
 
 from __future__ import annotations
 
+import html
 from collections import Counter, defaultdict
 from typing import Any
 
-from ..state.service_entries import UNKNOWN_APP_KEY
+from ..state.service_entries import ApplicationKey, application_sort_key
 from .formatting import (
     PENDING_VERIFICATION_STATUS,
     country_flag,
     display_verification_status,
     elide_path_middle,
+    escape_markup,
     humanize_camel_case,
     safe_str,
     verification_status_color,
@@ -25,8 +27,6 @@ from .formatting import (
 
 class ServicePointViewBuilder:
     """Build map view data grouped into ServicePoints."""
-
-    _UNKNOWN_APP_KEY = UNKNOWN_APP_KEY
 
     def __init__(
         self,
@@ -173,10 +173,11 @@ class ServicePointViewBuilder:
         entries: list[dict[str, Any]],
         unique_orgs: list[str],
     ) -> str:
-        line1 = f"{place} ({service_count} services)" if service_count > 1 else place
+        place_text = escape_markup(place)
+        line1 = f"{place_text} ({service_count} services)" if service_count > 1 else place_text
 
         if len(unique_orgs) == 1:
-            line2 = unique_orgs[0]
+            line2 = escape_markup(unique_orgs[0])
         elif not unique_orgs:
             line2 = "Unknown network"
         else:
@@ -190,7 +191,7 @@ class ServicePointViewBuilder:
         if self.is_docker and self._has_only_placeholder_processes(unique_procs):
             procs_txt = "unavailable"
         else:
-            procs_txt = self.format_list_compact(unique_procs, max_items=2)
+            procs_txt = escape_markup(self.format_list_compact(unique_procs, max_items=2))
 
         line3 = f"Ports: {ports_txt} | Procs: {procs_txt}"
 
@@ -217,8 +218,9 @@ class ServicePointViewBuilder:
         Priority: failed, then unknown, then pending, then verified. Within
         a tier, the application present at the most entries wins; ties break
         alphabetically by display name. Applications with no app_name share
-        one "Unknown" group. Each entry's applications dict may contain more
-        than one application.
+        one "Unknown" group. For applications sharing a name, use the
+        highest-priority verification status. Each entry's applications dict
+        may contain more than one application.
 
         Returns:
             (display name, verification_status, entries carrying that application, unique app count)
@@ -235,7 +237,11 @@ class ServicePointViewBuilder:
                     continue
                 name = app.get("app_name")
                 key = name if isinstance(name, str) and name.strip() else None
-                verification_status_by_key.setdefault(key, display_verification_status(app))
+                status = display_verification_status(app)
+                if key not in verification_status_by_key or verification_status_priority(
+                    status
+                ) < verification_status_priority(verification_status_by_key[key]):
+                    verification_status_by_key[key] = status
                 if key in seen_keys:
                     continue
                 seen_keys.add(key)
@@ -269,12 +275,15 @@ class ServicePointViewBuilder:
             self._pick_representative_app(entries)
         )
         app_extra = unique_app_count - 1
-        apps_value = app_name if app_extra <= 0 else f"{app_name} +{app_extra}"
+        app_text = escape_markup(app_name)
+        apps_value = app_text if app_extra <= 0 else f"{app_text} +{app_extra}"
 
         orgs = self._unique_network_orgs(app_entries)
-        org_value = orgs[0] if orgs else "Unknown network"
+        org_value = escape_markup(orgs[0]) if orgs else "Unknown network"
 
-        location_row = self._format_summary_row("Location:", country_flag(country_code), place)
+        location_row = self._format_summary_row(
+            "Location:", country_flag(country_code), escape_markup(place)
+        )
         operators_row = self._format_summary_row("Network operator:", "  ", org_value)
         apps_row = self._format_summary_row(
             "App:", f" {verification_status_glyph(app_verification_status)}", apps_value
@@ -282,7 +291,9 @@ class ServicePointViewBuilder:
 
         return f"{location_row}<br>{operators_row}<br>{apps_row}"
 
-    _VERIFICATION_STATUS_NOTE = "Verification status is evaluated by the operating system, not by TapMap."  # noqa: E501
+    _VERIFICATION_STATUS_NOTE = (
+        "Verification status is based on information from the operating system and package systems."
+    )
 
     def _build_app_click_details(
         self,
@@ -292,7 +303,7 @@ class ServicePointViewBuilder:
         entries: list[dict[str, Any]],
     ) -> str:
         """Build the Non-Technical click-details panel: applications grouped by operator."""
-        location_block = f"Location: {country_flag(country_code)} {place}"
+        location_block = f"Location: {country_flag(country_code)} {escape_markup(place)}"
 
         by_org = self._group_by_org(entries)
         org_blocks: list[str] = []
@@ -300,7 +311,7 @@ class ServicePointViewBuilder:
             apps = self._unique_applications(by_org[org])
             if not apps:
                 continue
-            lines = [f"Network operator: {org}"]
+            lines = [f"Network operator: {escape_markup(org)}"]
             for app in apps:
                 bullet = verification_status_glyph(display_verification_status(app))
                 lines.append(f"    {bullet} {self._format_app_line(app)}")
@@ -310,24 +321,26 @@ class ServicePointViewBuilder:
 
     @staticmethod
     def _unique_applications(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Return each distinct-looking application in entries, once, verification-status-priority first."""  # noqa: E501
-        by_exe: dict[str, dict[str, Any]] = {}
+        """Return distinct application display records in verification priority order."""
+        by_application_key: dict[ApplicationKey, dict[str, Any]] = {}
         for e in entries:
             applications = e.get("applications")
             apps = applications if isinstance(applications, dict) else {}
-            for exe_key, app in apps.items():
+            for application_key, app in apps.items():
                 if isinstance(app, dict):
-                    by_exe.setdefault(exe_key, app)
+                    by_application_key.setdefault(application_key, app)
 
         def sort_key(app: dict[str, Any]) -> tuple[int, str]:
+            """Return a sort key based on verification priority and application name."""
             verification_status = display_verification_status(app)
             name = app.get("app_name") or "Unknown application"
             return (verification_status_priority(verification_status), name.lower())
 
-        ordered = sorted(by_exe.values(), key=sort_key)
+        ordered = sorted(by_application_key.values(), key=sort_key)
 
-        # Different exe paths (e.g. OneDrive's several binaries) can share
-        # every field _format_app_line displays.
+        # Different applications (e.g. OneDrive's several binaries, or one exe
+        # path in several filesystems) can share every field _format_app_line
+        # displays.
         seen_display: set[tuple[Any, ...]] = set()
         unique: list[dict[str, Any]] = []
         for app in ordered:
@@ -353,10 +366,9 @@ class ServicePointViewBuilder:
         else:
             creator = app.get("app_creator") or "Unknown creator"
         color = verification_status_color(display_status)
-        verification_status_text = (
-            f'<span style="color:{color}">{self._verification_status_text(app)}</span>'
-        )
-        return f"{name} ({creator}, {verification_status_text})"
+        status_text = escape_markup(self._verification_status_text(app))
+        verification_status_text = f'<span style="color:{color}">{status_text}</span>'
+        return f"{escape_markup(name)} ({escape_markup(creator)}, {verification_status_text})"
 
     @staticmethod
     def _verification_status_text(app: dict[str, Any]) -> str:
@@ -414,7 +426,7 @@ class ServicePointViewBuilder:
         header = "\n".join(
             [
                 self._format_header_line("Coordinates:", f"lon={lon}  lat={lat}"),
-                self._format_header_line("Location:", place),
+                self._format_header_line("Location:", escape_markup(place)),
                 self._format_header_line("Services:", counts_value),
             ]
         )
@@ -527,7 +539,7 @@ class ServicePointViewBuilder:
     _PROC_LABEL_WIDTH = len("Executable:") + 2
 
     def _format_org_block(self, org: str, org_entries: list[dict[str, Any]]) -> str:
-        lines: list[str] = [org]
+        lines: list[str] = [escape_markup(org)]
 
         for e in org_entries:
             ip = safe_str(e.get("ip")) or "?"
@@ -537,7 +549,7 @@ class ServicePointViewBuilder:
             proto = self._safe_proto(e.get("proto"))
             addr = self._fmt_ip_port(ip, port)
 
-            lines.append(f"    {addr} ({proto})")
+            lines.append(f"    {escape_markup(addr)} ({proto})")
             lines.extend(self._format_process_blocks(e))
 
         return "\n".join(lines)
@@ -546,16 +558,21 @@ class ServicePointViewBuilder:
     def _format_label(cls, label: str, value: str) -> str:
         return f"        {label.ljust(cls._PROC_LABEL_WIDTH)}{value}"
 
-    def _display_exe(self, exe_key: str) -> str:
-        """Return the Executable: line value: elided path, wrapped for click-to-reveal.
+    @staticmethod
+    def _display_exe(app: dict[str, Any]) -> str:
+        """Return executable path markup or "Unknown" if unavailable.
 
-        The full path is embedded as a "full" attribute for modal_view to turn
-        into a clickable, tooltip-bearing component. Safe unescaped, since
-        Windows paths (the only exe_key source today) cannot contain '"'.
+        Include the full path and allow reveal only within TapMap's own filesystem.
         """
-        if exe_key == self._UNKNOWN_APP_KEY:
+        exe = app.get("exe")
+        if not isinstance(exe, str) or not exe:
             return "Unknown"
-        return f'<exe full="{exe_key}">{elide_path_middle(exe_key)}</exe>'
+        display_path = escape_markup(elide_path_middle(exe))
+        full_path = html.escape(exe)
+        if app.get("app_filesystem_key") is not None:
+            # TapMap cannot reveal a path from another or unavailable filesystem.
+            return f'<path full="{full_path}">{display_path}</path>'
+        return f'<exe full="{full_path}">{display_path}</exe>'
 
     def _format_process_blocks(self, entry: dict[str, Any]) -> list[str]:
         """Build one Process:/App:/Executable: block per application at a connection."""
@@ -568,19 +585,22 @@ class ServicePointViewBuilder:
         apps = applications if isinstance(applications, dict) else {}
 
         items = sorted(
-            ((k, v) for k, v in apps.items() if isinstance(v, dict)),
-            key=lambda kv: ((kv[1].get("app_name") or "").lower(), kv[0]),
+            (app for app in apps.values() if isinstance(app, dict)), key=application_sort_key
         )
 
         lines: list[str] = []
-        for i, (exe_key, app) in enumerate(items):
+        for i, app in enumerate(items):
             if i > 0:
                 lines.append("")
-            lines.append(self._format_label("Process:", self._format_proc_names(app)))
             lines.append(
-                self._format_label("App:", app.get("app_name") or "Unknown application")
+                self._format_label("Process:", escape_markup(self._format_proc_names(app)))
             )
-            lines.append(self._format_label("Executable:", self._display_exe(exe_key)))
+            lines.append(
+                self._format_label(
+                    "App:", escape_markup(app.get("app_name") or "Unknown application")
+                )
+            )
+            lines.append(self._format_label("Executable:", self._display_exe(app)))
 
         return lines
 

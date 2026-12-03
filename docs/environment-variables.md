@@ -97,6 +97,8 @@ TAPMAP_IN_DOCKER=1
 
 This changes Docker-specific runtime behavior, including the default server bind address and disabling desktop-only features such as the system tray and autostart.
 
+In Docker, TapMap also writes log messages and notifications to the container log, and stores MQTT and MaxMind credentials in the data directory instead of the operating system keyring. See [Docker](docker.md).
+
 The Docker Compose configuration sets this variable automatically. When using `docker run`, set it explicitly as shown in the Docker examples.
 
 ## TAPMAP_DATA_DIR

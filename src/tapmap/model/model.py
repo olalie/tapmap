@@ -34,6 +34,7 @@ class Connection(TypedDict):
     country_code: str | None
     asn: int | None
     asn_org: str | None
+    app_filesystem_key: str | None
     app_name: str | None
     app_creator: str | None
     app_verification_status: str | None
@@ -316,6 +317,7 @@ class Model:
             "country_code": conn.get("country_code"),
             "asn": conn.get("asn"),
             "asn_org": conn.get("asn_org"),
+            "app_filesystem_key": conn.get("app_filesystem_key"),
             "app_name": conn.get("app_name"),
             "app_creator": conn.get("app_creator"),
             "app_verification_status": conn.get("app_verification_status"),

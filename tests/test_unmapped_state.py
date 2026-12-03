@@ -98,7 +98,7 @@ def test_merge_propagates_app_fields_into_new_application() -> None:
     )
 
     cache = state.merge([candidate])
-    app = cache["203.0.113.7|8443"]["applications"][_DEFAULT_EXE]
+    app = cache["203.0.113.7|8443"]["applications"][(None, _DEFAULT_EXE)]
 
     assert _app_fields(app) == {
         "app_name": "Firefox",
@@ -116,8 +116,8 @@ def test_merge_uses_unknown_bucket_when_exe_missing() -> None:
     cache = state.merge([_candidate(exe=None, process_name="svchost.exe", pid=100)])
     applications = cache["203.0.113.7|8443"]["applications"]
 
-    assert UNKNOWN_APP_KEY in applications
-    assert applications[UNKNOWN_APP_KEY]["processes"] == ["svchost.exe"]
+    assert (None, UNKNOWN_APP_KEY) in applications
+    assert applications[(None, UNKNOWN_APP_KEY)]["processes"] == ["svchost.exe"]
 
 
 def test_merge_accumulates_distinct_pids_for_the_same_process() -> None:
@@ -130,7 +130,7 @@ def test_merge_accumulates_distinct_pids_for_the_same_process() -> None:
             _candidate(process_name="firefox.exe", pid=5190),
         ]
     )
-    app = cache["203.0.113.7|8443"]["applications"][_DEFAULT_EXE]
+    app = cache["203.0.113.7|8443"]["applications"][(None, _DEFAULT_EXE)]
 
     assert app["proc_pids"] == {"firefox.exe": [4821, 5190]}
 
@@ -192,16 +192,16 @@ def test_refresh_resolved_applications_updates_entry_whose_connection_has_vanish
 
     # Tick 1: connection present, exe not yet verified.
     state.merge([_candidate(exe="/opt/app.exe", app_name="Firefox")])
-    assert state.pending_exe_paths() == {"/opt/app.exe"}
+    assert state.pending_application_keys() == {(None, "/opt/app.exe")}
 
     # Tick 2: connection is gone from the snapshot entirely.
     cache = state.merge([])
-    assert "/opt/app.exe" in cache["203.0.113.7|8443"]["applications"]
-    assert state.pending_exe_paths() == {"/opt/app.exe"}
+    assert (None, "/opt/app.exe") in cache["203.0.113.7|8443"]["applications"]
+    assert state.pending_application_keys() == {(None, "/opt/app.exe")}
 
     state.refresh_resolved_applications(
         {
-            "/opt/app.exe": {
+            (None, "/opt/app.exe"): {
                 "app_creator": "Mozilla Corporation",
                 "app_verification_status": "verified",
                 "app_signature_state": "SignedAndTrusted",
@@ -210,7 +210,42 @@ def test_refresh_resolved_applications_updates_entry_whose_connection_has_vanish
         }
     )
 
-    app = state.cache["203.0.113.7|8443"]["applications"]["/opt/app.exe"]
+    app = state.cache["203.0.113.7|8443"]["applications"][(None, "/opt/app.exe")]
     assert app["app_verification_status"] == "verified"
     assert app["app_creator"] == "Mozilla Corporation"
-    assert state.pending_exe_paths() == set()
+    assert state.pending_application_keys() == set()
+
+
+def test_the_same_exe_path_in_different_filesystems_is_verified_separately() -> None:
+    """Each filesystem keeps its own record and receives only its own deferred result."""
+    state = UnmappedState()
+    state.merge(
+        [
+            _candidate(exe="/usr/bin/curl", app_filesystem_key="fs-a", app_name="curl"),
+            _candidate(exe="/usr/bin/curl", app_filesystem_key="fs-b", app_name="curl"),
+        ]
+    )
+    results = {
+        ("fs-a", "/usr/bin/curl"): {
+            "app_creator": "Debian",
+            "app_verification_status": "verified",
+            "app_signature_state": "PackageVerified",
+            "app_signature_state_details": "details for fs-a",
+        },
+        ("fs-b", "/usr/bin/curl"): {
+            "app_creator": "Ubuntu",
+            "app_verification_status": "failed",
+            "app_signature_state": "PackageModified",
+            "app_signature_state_details": "details for fs-b",
+        },
+    }
+    assert state.pending_application_keys() == set(results)
+
+    state.refresh_resolved_applications(results)
+
+    applications = state.cache["203.0.113.7|8443"]["applications"]
+    assert set(applications) == set(results)
+    for application_key, result in results.items():
+        application = applications[application_key]
+        assert {field: application[field] for field in result} == result
+    assert state.pending_application_keys() == set()
