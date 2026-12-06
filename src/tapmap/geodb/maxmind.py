@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import keyring
-import maxminddb
 import requests
+
+from .mmdb import ASN_TYPE, CITY_TYPE, read_build_epoch
 
 
 class MaxMindProvider:
@@ -57,19 +58,6 @@ class MaxMindProvider:
         return self.data_dir / "maxmind.json"
 
     @staticmethod
-    def _read_build_epoch(path: Path) -> int | None:
-        """Return build epoch from MMDB metadata, or None if unreadable."""
-        if not path.exists():
-            return None
-        try:
-            with maxminddb.open_database(path) as reader:
-                build_epoch = reader.metadata().build_epoch
-        except Exception:
-            return None
-
-        return int(build_epoch) if isinstance(build_epoch, int) else None
-
-    @staticmethod
     def _epoch_to_date(epoch: int | None) -> str | None:
         """Format epoch as YYYY-MM-DD in UTC."""
         if epoch is None:
@@ -81,8 +69,8 @@ class MaxMindProvider:
         city_installed = self.city_path.exists()
         asn_installed = self.asn_path.exists()
 
-        city_epoch = self._read_build_epoch(self.city_path)
-        asn_epoch = self._read_build_epoch(self.asn_path)
+        city_epoch = read_build_epoch(self.city_path, CITY_TYPE)
+        asn_epoch = read_build_epoch(self.asn_path, ASN_TYPE)
 
         city_valid = city_epoch is not None
         asn_valid = asn_epoch is not None

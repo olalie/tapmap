@@ -22,6 +22,7 @@ from dash._utils import AttributeDict
 
 from tapmap import app as app_module
 from tapmap.app import APP_META, TapMap
+from tapmap.geodb.service import GeoDbPair
 from tapmap.lifecycle import start_poller_thread
 from tapmap.model.appinfo import ApplicationMetadata, VerificationStatus
 from tapmap.mqtt_config import MqttConfig, mqtt_config_path, save_mqtt_config
@@ -484,12 +485,18 @@ def test_geodb_reload_waits_for_running_snapshot(tmp_path: Path) -> None:
             order.append("snapshot")
             return {"connections": []}
 
-        def _record_reload() -> bool:
+        def _record_reload(**_kwargs: object) -> None:
             """Record the reload."""
             order.append("reload")
-            return True
 
         app.model.snapshot = _blocking_snapshot
+        app.geodb.selected_pair = MagicMock(
+            return_value=GeoDbPair(
+                provider="dbip",
+                city_db=tmp_path / "DBIP-City.mmdb",
+                asn_db=tmp_path / "DBIP-ASN.mmdb",
+            )
+        )
         app.model.geoinfo.reload = _record_reload
         poll = threading.Thread(target=app.poll_once)
         reload = threading.Thread(target=app._reload_geodb_runtime)
@@ -506,6 +513,60 @@ def test_geodb_reload_waits_for_running_snapshot(tmp_path: Path) -> None:
         assert order == ["snapshot", "reload"]
     finally:
         release_snapshot.set()
+        app.close()
+
+
+def test_startup_opens_the_disk_selected_geodb_pair(monkeypatch, tmp_path: Path) -> None:
+    """Open the pair selected by GeoDbService when the app starts."""
+    pair = GeoDbPair(
+        provider="dbip", city_db=tmp_path / "DBIP-City.mmdb", asn_db=tmp_path / "DBIP-ASN.mmdb"
+    )
+    reload_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(app_module.GeoDbService, "selected_pair", lambda _self: pair)
+    monkeypatch.setattr(
+        app_module.GeoInfo, "reload", lambda _self, **kwargs: reload_calls.append(kwargs)
+    )
+
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        assert reload_calls == [
+            {"provider": "dbip", "city_db": pair.city_db, "asn_db": pair.asn_db}
+        ]
+    finally:
+        app.close()
+
+
+def test_geodb_reload_failure_keeps_the_open_readers(tmp_path: Path) -> None:
+    """Report failure without closing the readers when the selected pair cannot be opened."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(
+            return_value=GeoDbPair(
+                provider="maxmind",
+                city_db=tmp_path / "GeoLite2-City.mmdb",
+                asn_db=tmp_path / "GeoLite2-ASN.mmdb",
+            )
+        )
+        app.model.geoinfo = MagicMock()
+        app.model.geoinfo.reload.side_effect = OSError("cannot open")
+
+        assert app._reload_geodb_runtime() is False
+        app.model.geoinfo.close.assert_not_called()
+    finally:
+        app.close()
+
+
+def test_geodb_reload_without_a_valid_pair_closes_the_readers(tmp_path: Path) -> None:
+    """Close the readers when no valid pair is selected."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(return_value=None)
+        app.model.geoinfo = MagicMock(enabled=False)
+
+        assert app._reload_geodb_runtime() is False
+        app.model.geoinfo.close.assert_called_once_with()
+        app.model.geoinfo.reload.assert_not_called()
+    finally:
         app.close()
 
 
@@ -1068,7 +1129,7 @@ def _app_for_runtime_info(tmp_path: Path) -> TapMap:
     app.runtime = _runtime_ctx(tmp_path)
     app.geodb = MagicMock()
     app.geodb.local_status.return_value = {"provider": "none", "local_display_date": "-"}
-    app.model = SimpleNamespace(geoinfo=SimpleNamespace(city_enabled=False))
+    app.model = SimpleNamespace(geoinfo=SimpleNamespace(provider="none", enabled=False))
     app._public_ip_cached = None
     app._auto_geo_cached = {}
     app.my_location = []
@@ -1118,6 +1179,25 @@ def test_build_runtime_info_reports_mqtt_config_without_leaking_credentials(
     assert info["notification_learning_days"] == app.runtime.notification_learning_days
     assert "secret-user" not in info.values()
     assert "secret-pass" not in info.values()
+
+
+def test_build_runtime_info_reports_the_provider_of_the_open_readers(tmp_path: Path) -> None:
+    """Report the GeoInfo provider, with the disk date only when it is the same provider."""
+    app = _app_for_runtime_info(tmp_path)
+    app.model = SimpleNamespace(geoinfo=SimpleNamespace(provider="dbip", enabled=True))
+
+    app.geodb.local_status.return_value = {"provider": "dbip", "local_display_date": "2026-12-01"}
+    info = app._build_runtime_info()
+
+    assert info["geo_provider"] == "dbip"
+    assert info["geoinfo_enabled"] is True
+    assert info["geo_database_date"] == "2026-12-01"
+
+    app.geodb.local_status.return_value = {
+        "provider": "maxmind",
+        "local_display_date": "2026-11-28",
+    }
+    assert app._build_runtime_info()["geo_database_date"] is None
 
 
 def test_build_runtime_info_reports_installed_dash_version(tmp_path: Path) -> None:

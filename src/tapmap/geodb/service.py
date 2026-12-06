@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -36,6 +37,15 @@ class GeoDbResponse(TypedDict):
     message: str
     error: str | None
     checked_at: str | None
+
+
+@dataclass(frozen=True)
+class GeoDbPair:
+    """Identify the City and ASN database files of one provider."""
+
+    provider: Literal["maxmind", "dbip"]
+    city_db: Path
+    asn_db: Path
 
 
 class GeoDbService:
@@ -187,39 +197,57 @@ class GeoDbService:
         status["error"] = None
         return status
 
-    def local_status(self) -> GeoDbResponse:
-        """Return the current local provider status from disk.
+    def _select_valid_pair(
+        self,
+    ) -> tuple[Literal["maxmind", "dbip"], dict[str, Any]] | None:
+        """Return the provider and local status of the selected valid pair, or None.
 
-        Active-provider semantics:
-        - Prefer MaxMind when both providers are valid.
-        - Otherwise use DB-IP when valid.
-        - Otherwise provider is none.
-        The installed/valid/date/version fields describe only the active
-        provider, not all provider files present on disk.
+        Select MaxMind when its pair is valid, otherwise DB-IP when its pair is
+        valid. A pair is valid only when both of its own files are valid.
         """
         maxmind_local = self.maxmind.get_local_status()
-        dbip_local = self.dbip.get_local_status()
-
         if self._pair_is_valid(maxmind_local):
-            return self._add_checked_at(
-                self._build_active_status(
-                    provider="maxmind",
-                    local=maxmind_local,
-                    message="MaxMind GeoLite2 databases detected",
-                )
-            )
+            return "maxmind", maxmind_local
 
+        dbip_local = self.dbip.get_local_status()
         if self._pair_is_valid(dbip_local):
-            return self._add_checked_at(
-                self._build_active_status(
-                    provider="dbip",
-                    local=dbip_local,
-                    message="DB-IP Lite databases detected",
-                )
-            )
+            return "dbip", dbip_local
 
-        status = self._empty_status("No valid GeoIP provider databases detected.")
-        return self._add_checked_at(status)
+        return None
+
+    def selected_pair(self) -> GeoDbPair | None:
+        """Return the database pair to open from disk, or None without a valid pair."""
+        selection = self._select_valid_pair()
+        if selection is None:
+            return None
+
+        provider, _ = selection
+        city_name, asn_name = self._provider_file_names(provider)
+        return GeoDbPair(
+            provider=provider,
+            city_db=self.data_dir / city_name,
+            asn_db=self.data_dir / asn_name,
+        )
+
+    def local_status(self) -> GeoDbResponse:
+        """Return the status of the disk-selected pair (see `selected_pair`).
+
+        The installed/valid/date/version fields describe only the selected
+        provider, not all provider files present on disk.
+        """
+        selection = self._select_valid_pair()
+        if selection is None:
+            status = self._empty_status("No valid GeoIP provider databases detected.")
+            return self._add_checked_at(status)
+
+        provider, local = selection
+        message = {
+            "maxmind": "MaxMind GeoLite2 databases detected",
+            "dbip": "DB-IP Lite databases detected",
+        }[provider]
+        return self._add_checked_at(
+            self._build_active_status(provider=provider, local=local, message=message)
+        )
 
     def recheck(self) -> GeoDbResponse:
         """Re-evaluate local database status."""

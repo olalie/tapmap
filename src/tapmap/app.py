@@ -213,12 +213,13 @@ class TapMap:
 
         self.model = Model(
             netinfo=NetInfo(),
-            geoinfo=GeoInfo(data_dir=self.runtime.geo_data_dir),
+            geoinfo=GeoInfo(),
             appinfo=AppInfo(
                 security_extensions_dir=self.runtime.security_extensions_dir,
                 is_docker=self.runtime.is_docker,
             ),
         )
+        self._open_selected_geodb_pair()
 
         self._public_ip_cached: str | None = None
         self._auto_geo_cached: dict[str, Any] = {}
@@ -395,6 +396,10 @@ class TapMap:
         return "OFF"
 
     def _resolve_my_location(self) -> list[LonLat]:
+        """Return this host's location from the override, fixed setting, or GeoIP lookup.
+
+        Return an empty list when no location is available.
+        """
         if self.runtime.location_override is not None:
             return [self.runtime.location_override]
 
@@ -405,7 +410,7 @@ class TapMap:
             return []
 
         if MY_LOCATION == "auto":
-            if not getattr(self.model.geoinfo, "city_enabled", False):
+            if not self.model.geoinfo.enabled:
                 self._public_ip_cached = None
                 self._auto_geo_cached = {}
                 return []
@@ -429,13 +434,15 @@ class TapMap:
         return []
 
     def _build_runtime_info(self) -> dict[str, Any]:
+        """Return runtime values for About and diagnostics."""
         geo_status = self.geodb.local_status()
+        geo_provider = self.model.geoinfo.provider
         mqtt_config = load_mqtt_config(mqtt_config_path(self.runtime.app_data_dir))
         return {
             "poll_interval_ms": POLL_INTERVAL_MS,
             "coord_precision": COORD_PRECISION,
             "zoom_near_km": ZOOM_NEAR_KM,
-            "geoinfo_enabled": bool(getattr(self.model.geoinfo, "city_enabled", False)),
+            "geoinfo_enabled": self.model.geoinfo.enabled,
             "geo_data_dir": str(self.runtime.geo_data_dir),
             "app_data_dir": str(self.runtime.app_data_dir),
             "run_dir": str(self.runtime.run_dir),
@@ -457,8 +464,13 @@ class TapMap:
             "launch_browser": self.runtime.launch_browser,
             "cache_retention_min": self.runtime.cache_retention_min,
             "is_docker": self.runtime.is_docker,
-            "geo_provider": geo_status["provider"],
-            "geo_database_date": geo_status["local_display_date"],
+            "geo_provider": geo_provider,
+            # The disk date describes the open readers only when both name the same provider.
+            "geo_database_date": (
+                geo_status["local_display_date"]
+                if geo_status["provider"] == geo_provider
+                else None
+            ),
             "notification_learning_days": self.runtime.notification_learning_days,
             "desktop_notifications_available": self.desktop_notification_channel is not None,
             "mqtt_configured": mqtt_config is not None,
@@ -469,18 +481,37 @@ class TapMap:
             "dash_version": getattr(dash, "__version__", "-"),
         }
 
-    def _reload_geodb_runtime(self) -> bool:
-        """Reload GeoDB readers and refresh runtime state."""
-        geo_status = self.geodb.recheck()
-        with self._model_lock:
-            ok = self.model.geoinfo.reload()
-            is_geoinfo_enabled = self.model.geoinfo.enabled
-        geo_ready = (
-            geo_status["provider"] != "none"
-            and is_geoinfo_enabled
-        )
+    def _open_selected_geodb_pair(self) -> bool:
+        """Open the disk-selected GeoIP pair, or close the readers without one.
 
-        if not ok or not geo_ready:
+        Keep the current readers when the selected pair cannot be opened.
+
+        Returns:
+            True when the open readers match the disk selection.
+        """
+        pair = self.geodb.selected_pair()
+        with self._model_lock:
+            if pair is None:
+                self.model.geoinfo.close()
+                return True
+            try:
+                self.model.geoinfo.reload(
+                    provider=pair.provider,
+                    city_db=pair.city_db,
+                    asn_db=pair.asn_db,
+                )
+            except Exception:
+                self.logger.exception("Unable to open GeoIP databases")
+                return False
+        return True
+
+    def _reload_geodb_runtime(self) -> bool:
+        """Reload GeoDB readers and refresh runtime state.
+
+        Returns:
+            True when the disk-selected pair is open.
+        """
+        if not self._open_selected_geodb_pair() or not self.model.geoinfo.enabled:
             return False
 
         self.my_location = self._resolve_my_location()
