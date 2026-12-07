@@ -10,8 +10,8 @@ import ipaddress
 import logging
 import ssl
 from collections.abc import Iterator
+from http.client import HTTPException
 from typing import Final
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 import certifi
@@ -45,7 +45,9 @@ def iter_public_ip_candidates(*, timeout_s: float = DEFAULT_TIMEOUT_S) -> Iterat
         try:
             with urlopen(request, timeout=timeout_s, context=context) as resp:
                 raw_ip = resp.read().decode("utf-8").strip()
-        except URLError as exc:
+        # urlopen wraps only send errors in URLError; response errors are plain OSErrors
+        # (timeouts, disconnects) or HTTPExceptions (truncated body, malformed status line).
+        except (OSError, HTTPException) as exc:
             LOGGER.debug("Public IP lookup failed for %s: %s", url, exc)
             continue
 

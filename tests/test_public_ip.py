@@ -1,5 +1,6 @@
 """Test public IP lookup helpers."""
 
+from http.client import BadStatusLine, IncompleteRead, RemoteDisconnected
 from urllib.error import URLError
 
 from tapmap.model import public_ip
@@ -75,6 +76,39 @@ def test_iter_public_ip_candidates_skips_errors_and_invalid_values(monkeypatch) 
     result = list(public_ip.iter_public_ip_candidates())
 
     assert result == ["203.0.113.20"]
+
+
+def test_iter_public_ip_candidates_skips_failed_responses(monkeypatch) -> None:
+    """Skip services whose response times out, is cut off or is malformed; use the next one."""
+    responses = iter(
+        [
+            TimeoutError("timed out"),
+            RemoteDisconnected("Remote end closed connection without response"),
+            IncompleteRead(b"1.2", 17),
+            BadStatusLine("garbage"),
+            FakeResponse("203.0.113.40\n"),
+        ]
+    )
+
+    def fake_urlopen(request, timeout, context):
+        """Raise or return the next prepared response."""
+        value = next(responses)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(public_ip.ssl, "create_default_context", lambda cafile: object())
+    monkeypatch.setattr(public_ip.certifi, "where", lambda: "/fake/cacert.pem")
+    monkeypatch.setattr(
+        public_ip,
+        "IP_SERVICES",
+        ("https://svc1", "https://svc2", "https://svc3", "https://svc4", "https://svc5"),
+    )
+    monkeypatch.setattr(public_ip, "urlopen", fake_urlopen)
+
+    result = list(public_ip.iter_public_ip_candidates())
+
+    assert result == ["203.0.113.40"]
 
 
 def test_get_public_ip_returns_first_valid_candidate(monkeypatch) -> None:
