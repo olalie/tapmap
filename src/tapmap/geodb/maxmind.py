@@ -6,10 +6,10 @@ Contains credential and remote/download logic specific to MaxMind GeoLite2.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tarfile
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -237,8 +237,12 @@ class MaxMindProvider:
         except requests.RequestException:
             raise ValueError("Unable to contact MaxMind.") from None
 
-    def _remote_last_modified_epoch(self, edition_id: str) -> int:
-        """Return remote Last-Modified epoch for one MaxMind edition."""
+    def _remote_release_date(self, edition_id: str) -> str:
+        """Return the remote release date (YYYY-MM-DD) of one MaxMind edition.
+
+        Raises:
+            RuntimeError: The request fails or the response names no release date.
+        """
         account_id, license_key = self.load_credentials()
         url = self._download_url(edition_id, license_key)
 
@@ -253,23 +257,25 @@ class MaxMindProvider:
         except requests.RequestException:
             raise RuntimeError("Unable to fetch MaxMind remote version") from None
 
-        last_modified = response.headers.get("Last-Modified")
-        if last_modified is None:
-            raise RuntimeError("Unable to fetch MaxMind remote version")
-
-        try:
-            return int(parsedate_to_datetime(last_modified).timestamp())
-        except Exception as exc:
-            raise RuntimeError("Unable to parse MaxMind remote version") from exc
+        # The file name date matches the local build date (e.g. GeoLite2-City_20261204.tar.gz).
+        # Last-Modified is the later publication time and can fall on the next day.
+        match = re.search(
+            r"_(\d{4})(\d{2})(\d{2})\.tar\.gz",
+            response.headers.get("Content-Disposition", ""),
+        )
+        if match is None:
+            raise RuntimeError("Unable to parse MaxMind remote version")
+        return "-".join(match.groups())
 
     def fetch_remote_version(self) -> str:
         """Return MaxMind remote version key for update logic.
 
-        Uses the minimum (oldest) City/ASN Last-Modified date.
+        Uses the minimum (oldest) City/ASN release date.
         """
-        city_epoch = self._remote_last_modified_epoch(self.CITY_DOWNLOAD_NAME)
-        asn_epoch = self._remote_last_modified_epoch(self.ASN_DOWNLOAD_NAME)
-        return self._epoch_to_date(min(city_epoch, asn_epoch))
+        return min(
+            self._remote_release_date(self.CITY_DOWNLOAD_NAME),
+            self._remote_release_date(self.ASN_DOWNLOAD_NAME),
+        )
 
     def _download_edition_to(self, *, edition_id: str, target_path: Path) -> Path:
         """Download one MaxMind edition archive next to target_path and extract its MMDB file.

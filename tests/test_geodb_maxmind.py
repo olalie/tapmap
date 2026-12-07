@@ -122,6 +122,33 @@ class TestValidateCredentials:
 
 
 class TestFetchRemoteVersion:
+    def test_remote_version_is_oldest_file_name_release_date(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Use the release date in the file name, not the later Last-Modified date."""
+        provider = MaxMindProvider(tmp_path)
+        monkeypatch.setattr(provider, "load_credentials", lambda: (ACCOUNT_ID, LICENSE_KEY))
+        # Observed on 2026-12-07: City built 2026-12-04 21:59 UTC, published after midnight.
+        headers = {
+            provider.CITY_DOWNLOAD_NAME: {
+                "Content-Disposition": "attachment; filename=GeoLite2-City_20261204.tar.gz",
+                "Last-Modified": "Sat, 05 Dec 2026 01:30:46 GMT",
+            },
+            provider.ASN_DOWNLOAD_NAME: {
+                "Content-Disposition": "attachment; filename=GeoLite2-ASN_20261206.tar.gz",
+                "Last-Modified": "Sun, 06 Dec 2026 08:30:22 GMT",
+            },
+        }
+
+        def fake_head(url: str, **_kwargs: Any) -> MagicMock:
+            """Return the headers of the requested edition."""
+            edition_id = next(name for name in headers if f"edition_id={name}&" in url)
+            return MagicMock(headers=headers[edition_id])
+
+        monkeypatch.setattr(requests, "head", fake_head)
+
+        assert provider.fetch_remote_version() == "2026-12-04"
+
     def test_head_failure_does_not_leak_license_key(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
