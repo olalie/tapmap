@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import shutil
 import tarfile
-import tempfile
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -273,39 +272,43 @@ class MaxMindProvider:
         return self._epoch_to_date(min(city_epoch, asn_epoch))
 
     def _download_edition_to(self, *, edition_id: str, target_path: Path) -> Path:
-        """Download one MaxMind edition and extract MMDB into target_path."""
+        """Download one MaxMind edition archive next to target_path and extract its MMDB file.
+
+        The archive is removed after extraction.
+        """
         account_id, license_key = self.load_credentials()
         url = self._download_url(edition_id, license_key)
+        archive_path = target_path.with_name(f"{edition_id}.tar.gz")
 
         try:
-            response = requests.get(
+            with requests.get(
                 url,
                 auth=(account_id, license_key),
                 timeout=120,
-            )
-            response.raise_for_status()
+                stream=True,
+            ) as response:
+                response.raise_for_status()
+                with open(archive_path, "wb") as archive_file:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        archive_file.write(chunk)
         except requests.RequestException:
             raise RuntimeError("Unable to download MaxMind database") from None
 
-        with tempfile.TemporaryDirectory() as temp_dir_name:
-            temp_dir = Path(temp_dir_name)
-            archive_path = temp_dir / f"{edition_id}.tar.gz"
-            archive_path.write_bytes(response.content)
+        with tarfile.open(archive_path, "r:gz") as archive:
+            mmdb_member = next(
+                (
+                    member
+                    for member in archive.getmembers()
+                    if member.isfile() and member.name.endswith(".mmdb")
+                ),
+                None,
+            )
+            if mmdb_member is None:
+                raise RuntimeError("Unable to download MaxMind database")
+            with archive.extractfile(mmdb_member) as source, open(target_path, "wb") as destination:
+                shutil.copyfileobj(source, destination)
 
-            with tarfile.open(archive_path, "r:gz") as archive:
-                mmdb_member = next(
-                    (member for member in archive.getmembers() if member.name.endswith(".mmdb")),
-                    None,
-                )
-                if mmdb_member is None:
-                    raise RuntimeError("Unable to download MaxMind database")
-                archive.extract(mmdb_member, path=temp_dir, filter="data")
-
-            extracted_path = temp_dir / mmdb_member.name
-            temp_target = target_path.with_name(target_path.name + ".tmp")
-            shutil.copy2(extracted_path, temp_target)
-            temp_target.replace(target_path)
-
+        archive_path.unlink()
         return target_path
 
     def download_pair_to(self, target_dir: Path) -> tuple[Path, Path]:

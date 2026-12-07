@@ -131,22 +131,20 @@ class DbIpProvider:
 
     @staticmethod
     def _download_and_extract_gz(download_url: str, target_path: Path) -> Path:
-        """Download a .mmdb.gz file and extract it to target_path."""
+        """Stream a .mmdb.gz download and write the decompressed file to target_path."""
         try:
-            response = requests.get(download_url, timeout=120)
-            response.raise_for_status()
+            with requests.get(download_url, timeout=120, stream=True) as response:
+                response.raise_for_status()
+                # Decode any HTTP content encoding, as response.content does.
+                response.raw.decode_content = True
+                with (
+                    gzip.GzipFile(fileobj=response.raw) as source,
+                    open(target_path, "wb") as destination,
+                ):
+                    shutil.copyfileobj(source, destination)
         except requests.RequestException as exc:
             raise RuntimeError("Unable to download DB-IP database") from exc
 
-        gz_path = target_path.with_suffix(".mmdb.gz")
-        gz_path.write_bytes(response.content)
-
-        temp_target = target_path.with_name(target_path.name + ".tmp")
-        with gzip.open(gz_path, "rb") as source, open(temp_target, "wb") as destination:
-            shutil.copyfileobj(source, destination)
-
-        temp_target.replace(target_path)
-        gz_path.unlink(missing_ok=True)
         return target_path
 
     def download_pair_to(self, target_dir: Path) -> tuple[Path, Path]:

@@ -1,10 +1,13 @@
-"""Regression tests for MaxMind license key exposure in errors and logs."""
+"""Test MaxMind downloads and license key exposure in errors and logs."""
 
 from __future__ import annotations
 
+import io
+import tarfile
 import traceback
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -140,6 +143,43 @@ class TestFetchRemoteVersion:
 
 
 class TestDownloadPair:
+    def test_download_pair_extracts_mmdb_files_and_removes_archives(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Write each edition's MMDB file from its streamed archive and remove the archive."""
+        provider = MaxMindProvider(tmp_path)
+        monkeypatch.setattr(provider, "load_credentials", lambda: (ACCOUNT_ID, LICENSE_KEY))
+
+        def fake_get(url: str, **kwargs: Any) -> MagicMock:
+            """Return a streamed tar.gz archive with the edition's MMDB file in a subdirectory."""
+            assert kwargs["stream"] is True
+            edition_id = next(
+                name
+                for name in (provider.CITY_DOWNLOAD_NAME, provider.ASN_DOWNLOAD_NAME)
+                if f"edition_id={name}&" in url
+            )
+            content = edition_id.encode()
+            archive_bytes = io.BytesIO()
+            with tarfile.open(fileobj=archive_bytes, mode="w:gz") as archive:
+                member = tarfile.TarInfo(f"{edition_id}_20261201/{edition_id}.mmdb")
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.iter_content.return_value = [archive_bytes.getvalue()]
+            return response
+
+        monkeypatch.setattr(requests, "get", fake_get)
+
+        provider.download_pair_to(tmp_path)
+
+        assert (tmp_path / "GeoLite2-City.mmdb").read_bytes() == b"GeoLite2-City"
+        assert (tmp_path / "GeoLite2-ASN.mmdb").read_bytes() == b"GeoLite2-ASN"
+        assert sorted(path.name for path in tmp_path.iterdir()) == [
+            "GeoLite2-ASN.mmdb",
+            "GeoLite2-City.mmdb",
+        ]
+
     def test_download_failure_does_not_leak_license_key(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

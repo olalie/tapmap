@@ -7,7 +7,7 @@ API suitable for callback orchestration in app.py.
 from __future__ import annotations
 
 import logging
-import tempfile
+import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +46,9 @@ class GeoDbPair:
     provider: Literal["maxmind", "dbip"]
     city_db: Path
     asn_db: Path
+
+
+STAGING_DIR_NAME = "geodb-staging"
 
 
 class GeoDbService:
@@ -161,11 +164,18 @@ class GeoDbService:
         staged_asn.replace(live_asn)
 
     def _install_provider(self, provider: Literal["maxmind", "dbip"]) -> GeoDbResponse:
-        """Run staged install for one provider and return resulting status."""
-        with tempfile.TemporaryDirectory(dir=self.data_dir) as temp_dir_name:
-            staged_dir = Path(temp_dir_name)
+        """Run staged install for one provider and return resulting status.
 
+        Stage downloads in `data_dir/geodb-staging`, emptied before the download
+        and removed afterwards.
+        """
+        staged_dir = self.data_dir / STAGING_DIR_NAME
+        try:
             try:
+                # Leftovers from an interrupted operation are removed here.
+                if staged_dir.exists():
+                    shutil.rmtree(staged_dir)
+                staged_dir.mkdir()
                 if provider == "maxmind":
                     self.maxmind.download_pair_to(staged_dir)
                 else:
@@ -191,6 +201,9 @@ class GeoDbService:
                 status["message"] = "Unable to activate downloaded databases"
                 status["error"] = "activation_failed"
                 return status
+        finally:
+            # Best effort; the next operation empties the directory again.
+            shutil.rmtree(staged_dir, ignore_errors=True)
 
         status = self.local_status()
         status["message"] = "Database installation completed"
