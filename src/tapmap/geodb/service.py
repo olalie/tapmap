@@ -66,12 +66,6 @@ class GeoDbService:
             is_docker=runtime.is_docker,
         )
         self.dbip = DbIpProvider(data_dir=self.data_dir)
-        self._busy = False
-
-    @property
-    def busy(self) -> bool:
-        """Return whether a GeoDB operation is running."""
-        return self._busy
 
     @staticmethod
     def _empty_status(message: str) -> GeoDbResponse:
@@ -268,89 +262,70 @@ class GeoDbService:
 
     def install(self, provider: str) -> GeoDbResponse:
         """Install provider databases using staged download and validation."""
-        status = self.local_status()
-
-        if self._busy:
-            status["message"] = "Another GeoDB operation is already running"
-            status["error"] = "busy"
-            return status
-
         if provider not in {"maxmind", "dbip"}:
+            status = self.local_status()
             status["message"] = "Unknown provider requested for installation"
             status["error"] = "invalid_provider"
             return status
 
-        self._busy = True
-        try:
-            return self._install_provider(provider)
-        finally:
-            self._busy = False
+        return self._install_provider(provider)
 
     def update(self) -> GeoDbResponse:
         """Update currently active provider after explicit version comparison."""
         status = self.local_status()
 
-        if self._busy:
-            status["message"] = "Another GeoDB operation is already running"
-            status["error"] = "busy"
+        provider = status["provider"]
+        local_version = status["local_version"]
+
+        if provider == "none":
+            status["message"] = "No active provider available for update"
+            status["error"] = "no_provider"
             return status
 
-        self._busy = True
+        if not isinstance(local_version, str) or not local_version:
+            status["message"] = "Unable to determine local provider version"
+            status["error"] = "local_version_missing"
+            return status
+
+        if provider == "maxmind" and not self.maxmind.credentials_exist():
+            status["message"] = (
+                "Configure MaxMind Account ID and License Key before updating databases"
+            )
+            status["error"] = "credentials_missing"
+            status["update_available"] = "unknown"
+            return status
+
         try:
-            provider = status["provider"]
-            local_version = status["local_version"]
+            if provider == "maxmind":
+                remote_version = self.maxmind.fetch_remote_version()
+            else:
+                remote_version = self.dbip.fetch_remote_version()
+        except ValueError as exc:
+            status["message"] = str(exc)
+            status["error"] = "credentials_missing"
+            status["update_available"] = "unknown"
+            return status
 
-            if provider == "none":
-                status["message"] = "No active provider available for update"
-                status["error"] = "no_provider"
-                return status
+        except Exception:
+            logger.exception("Unable to check for database updates")
+            status["message"] = "Unable to check for database updates"
+            status["error"] = "remote_check_failed"
+            status["update_available"] = "unknown"
+            return status
 
-            if not isinstance(local_version, str) or not local_version:
-                status["message"] = "Unable to determine local provider version"
-                status["error"] = "local_version_missing"
-                return status
+        status["remote_version"] = remote_version
 
-            if provider == "maxmind" and not self.maxmind.credentials_exist():
-                status["message"] = (
-                    "Configure MaxMind Account ID and License Key before updating databases"
-                )
-                status["error"] = "credentials_missing"
-                status["update_available"] = "unknown"
-                return status
+        if not self._is_remote_newer(local_version, remote_version):
+            status["update_available"] = "no"
+            status["message"] = "Databases are already up to date"
+            status["error"] = None
+            return status
 
-            try:
-                if provider == "maxmind":
-                    remote_version = self.maxmind.fetch_remote_version()
-                else:
-                    remote_version = self.dbip.fetch_remote_version()
-            except ValueError as exc:
-                status["message"] = str(exc)
-                status["error"] = "credentials_missing"
-                status["update_available"] = "unknown"
-                return status
-
-            except Exception:
-                logger.exception("Unable to check for database updates")
-                status["message"] = "Unable to check for database updates"
-                status["error"] = "remote_check_failed"
-                status["update_available"] = "unknown"
-                return status
-
-            status["remote_version"] = remote_version
-
-            if not self._is_remote_newer(local_version, remote_version):
-                status["update_available"] = "no"
-                status["message"] = "Databases are already up to date"
-                status["error"] = None
-                return status
-
-            result = self._install_provider(provider)
-            result["remote_version"] = remote_version
-            result["update_available"] = "no"
-            result["message"] = "Database update completed"
-            return result
-        finally:
-            self._busy = False
+        result = self._install_provider(provider)
+        result["remote_version"] = remote_version
+        result["update_available"] = "no"
+        result["message"] = "Database update completed"
+        return result
 
     @staticmethod
     def _is_remote_newer(

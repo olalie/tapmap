@@ -34,6 +34,13 @@ _EMBEDDED_MARKUP_RE = re.compile(
     re.DOTALL,
 )
 
+GEODB_PROGRESS_TEXT = {
+    "install_dbip": "Installing DB-IP Lite…",
+    "install_maxmind": "Installing MaxMind GeoLite2…",
+    "update": "Checking for updates…",
+    "recheck": "Checking databases…",
+}
+
 
 class ModalTextBuilder:
     """Build modal content for menu actions and map clicks.
@@ -505,9 +512,10 @@ class ModalTextBuilder:
         geo_data_dir: str,
         is_docker: bool,
         geodb_event: dict[str, Any] | None = None,
+        running_action: str | None = None,
         modal_opened_at: str | None = None,
     ) -> list[Any]:
-            """Render the GeoDB management modal for local status and explicit recheck."""
+            """Render the GeoDB management modal."""
             provider = safe_str(status.get("provider")) or "none"
             no_provider = provider == "none"
 
@@ -539,6 +547,10 @@ class ModalTextBuilder:
                     status_text = f"Error: {geodb_message}"
                 elif geodb_message:
                     status_text = geodb_message
+
+            is_running = running_action is not None
+            if is_running:
+                status_text = GEODB_PROGRESS_TEXT[running_action]
             if no_provider:
                 return [
                     self._h1("GeoIP Database Management"),
@@ -609,6 +621,7 @@ class ModalTextBuilder:
                                     html.Button(
                                         "Install MaxMind database files",
                                         id="btn_install_maxmind",
+                                        disabled=is_running,
                                         n_clicks=0,
                                         className="mx-btn mx-btn--primary mx-btn--nowrap",
                                         type="button",
@@ -640,6 +653,7 @@ class ModalTextBuilder:
                                             html.Button(
                                                 "Install DB-IP database files",
                                                 id="btn_install_dbip",
+                                                disabled=is_running,
                                                 n_clicks=0,
                                                 className="mx-btn mx-btn--primary mx-btn--nowrap",
                                                 type="button",
@@ -711,6 +725,7 @@ class ModalTextBuilder:
                                             html.Button(
                                                 "Recheck databases",
                                                 id="btn_check_databases",
+                                                disabled=is_running,
                                                 n_clicks=0,
                                                 className=(
                                                     "mx-btn mx-btn--primary mx-btn--nowrap "
@@ -769,6 +784,7 @@ class ModalTextBuilder:
                                 html.Button(
                                     "Update databases",
                                     id="btn_update_databases",
+                                    disabled=is_running,
                                     n_clicks=0,
                                     className="mx-btn mx-btn--primary mx-btn--nowrap",
                                     type="button",
@@ -816,6 +832,7 @@ class ModalTextBuilder:
                                 html.Button(
                                     "Recheck databases",
                                     id="btn_check_databases",
+                                    disabled=is_running,
                                     n_clicks=0,
                                     className="mx-btn mx-btn--primary mx-btn--nowrap mx-manual-btn",
                                     type="button",

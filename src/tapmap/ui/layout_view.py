@@ -49,7 +49,7 @@ def render_layout(
             dcc.Store(id="camera_mode", data=None),
             dcc.Store(id="key_action", data=None),
             dcc.Store(id="status_flash", data=None),
-            dcc.Store(id="geodb_event", data=None),
+            dcc.Store(id="geodb_state", data=None),
             dcc.Store(id="model_snapshot", data=None),
             dcc.Store(id="insights_cache", data={"top": {}}),
             dcc.Store(id="status_cache", data=status_cache_store),

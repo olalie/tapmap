@@ -31,10 +31,11 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Final
 
 import dash
 import psutil
@@ -44,6 +45,7 @@ from werkzeug.serving import make_server
 
 from tapmap import __version__
 from tapmap.geodb import GeoDbService
+from tapmap.geodb.runner import GeoDbAction, GeoDbRunner
 from tapmap.geodb.service import GeoDbResponse
 from tapmap.history_backup import backup_corrupt_file
 from tapmap.insights_persistence import (
@@ -126,18 +128,7 @@ APP_META: Final[AppMeta] = AppMeta(
 POLLER_JOIN_TIMEOUT_S: Final[float] = 8.0
 SHUTDOWN_LOCK_TIMEOUT_S: Final[float] = 0.5
 
-class GeoDbEvent(TypedDict):
-    """GeoDB action and response payload for UI rendering."""
 
-    action: Literal[
-        "install_maxmind",
-        "install_dbip",
-        "update",
-        "recheck",
-    ]
-    response: GeoDbResponse
-    
-    
 class TapMap:
     """Coordinate Dash callbacks, model polling, and UI state."""
 
@@ -210,6 +201,7 @@ class TapMap:
             self.runtime.meta.author,
         )
         self.geodb = GeoDbService(self.runtime)
+        self.geodb_runner = GeoDbRunner()
 
         self.model = Model(
             netinfo=NetInfo(),
@@ -602,6 +594,29 @@ class TapMap:
         return self._reload_after_geodb_operation(
             self.geodb.recheck()
         )
+
+    def _run_geodb_operation(self, handler: Callable[[], GeoDbResponse]) -> GeoDbResponse:
+        """Run a GeoDB operation and handle unexpected errors."""
+        try:
+            return handler()
+        except Exception:
+            self.logger.exception("GeoDB operation failed")
+            status = self.geodb.local_status()
+            status["message"] = "GeoDB operation failed"
+            status["error"] = "operation_failed"
+            return status
+
+    def _start_geodb_operation(
+        self, action: GeoDbAction, handler: Callable[[], GeoDbResponse]
+    ) -> dict[str, Any]:
+        """Start handler on the GeoDB runner and return the runner state for the browser.
+
+        Recheck runs in the caller's thread; other operations run in the background.
+        When another operation is running, start nothing and return the current state.
+        """
+        start = self.geodb_runner.run if action == "recheck" else self.geodb_runner.start
+        start(action, lambda: self._run_geodb_operation(handler))
+        return self.geodb_runner.state()
    
     def _handle_clear_cache(
         self, status_cache: StatusCache, technical_details_enabled: bool
@@ -793,7 +808,7 @@ class TapMap:
         snapshot: Any,
         ui_view: Any,
         geo_path: str,
-        geodb_event: dict[str, Any] | None,
+        geodb_state: dict[str, Any] | None,
         technical_details_enabled: bool,
         notifications_enabled: bool,
     ) -> tuple[list[Any], str]:
@@ -809,15 +824,7 @@ class TapMap:
             return [], "modal-body"
 
         if screen == self.SCR_GEODB_MANAGEMENT:
-            children = self._as_children(
-                self.modal_text.geodb_management(
-                    status=self.geodb.local_status(),
-                    geo_data_dir=geo_path,
-                    is_docker=self.runtime.is_docker,
-                    geodb_event=geodb_event,
-                    modal_opened_at=modal_opened_at,
-                )
-            )
+            children = self._geodb_management_children(geodb_state, modal_opened_at, geo_path)
             return children, self._class_for_modal_screen(screen)
 
         if screen == "map_click":
@@ -922,9 +929,28 @@ class TapMap:
 
         return [], "modal-body"
 
+    def _geodb_management_children(
+        self,
+        geodb_state: dict[str, Any] | None,
+        modal_opened_at: str | None,
+        geo_data_dir: str,
+    ) -> list[Any]:
+        """Return the GeoDB management screen for the runner state in the browser."""
+        state = geodb_state if isinstance(geodb_state, dict) else {}
+        return self._as_children(
+            self.modal_text.geodb_management(
+                status=self.geodb.local_status(),
+                geo_data_dir=geo_data_dir,
+                is_docker=self.runtime.is_docker,
+                geodb_event=state.get("event"),
+                running_action=state.get("running_action"),
+                modal_opened_at=modal_opened_at,
+            )
+        )
+
     def _render_geodb_status(
         self,
-        geodb_event_data: dict[str, Any] | None,
+        geodb_state: dict[str, Any] | None,
         modal_state_data: dict[str, Any] | None,
     ) -> list[Any] | None:
         """Return GeoDB content, or None when its management screen is not open."""
@@ -934,14 +960,8 @@ class TapMap:
         if modal_state_data.get("screen") != self.SCR_GEODB_MANAGEMENT:
             return None
 
-        return self._as_children(
-            self.modal_text.geodb_management(
-                status=self.geodb.local_status(),
-                geo_data_dir=str(self.runtime.geo_data_dir),
-                is_docker=self.runtime.is_docker,
-                geodb_event=geodb_event_data,
-                modal_opened_at=modal_state_data.get("t"),
-            )
+        return self._geodb_management_children(
+            geodb_state, modal_state_data.get("t"), str(self.runtime.geo_data_dir)
         )
 
     def _register_callbacks(self) -> None:
@@ -1182,7 +1202,7 @@ class TapMap:
 
     def _register_geodb_callbacks(self) -> None:
         @self.app.callback(
-            Output("geodb_event", "data"),
+            Output("geodb_state", "data"),
             Input("btn_install_dbip", "n_clicks", allow_optional=True),
             Input("btn_install_maxmind", "n_clicks", allow_optional=True),
             Input("btn_update_databases", "n_clicks", allow_optional=True),
@@ -1204,38 +1224,52 @@ class TapMap:
             check_clicks: int | None,
             account_id: str | None,
             license_key: str | None,
-        ) -> GeoDbEvent:
+        ) -> dict[str, Any]:
+            """Start the requested GeoDB operation and return the runner state."""
             trigger = ctx.triggered_id
 
             if trigger == "btn_install_dbip":
                 if not install_dbip_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_install_dbip()
-                return {"action": "install_dbip", "response": response}
+                return self._start_geodb_operation("install_dbip", self._handle_geo_install_dbip)
 
             if trigger == "btn_install_maxmind":
                 if not install_maxmind_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_install_maxmind(account_id, license_key)
-                return {"action": "install_maxmind", "response": response}
+                return self._start_geodb_operation(
+                    "install_maxmind",
+                    lambda: self._handle_geo_install_maxmind(account_id, license_key),
+                )
 
             if trigger == "btn_update_databases":
                 if not update_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_update()
-                return {"action": "update", "response": response}
+                return self._start_geodb_operation("update", self._handle_geo_update)
 
             if trigger == "btn_check_databases":
                 if not check_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_recheck()
-                return {"action": "recheck", "response": response}
-    
+                return self._start_geodb_operation("recheck", self._handle_geo_recheck)
+
             raise PreventUpdate
+
+        @self.app.callback(
+            Output("geodb_state", "data", allow_duplicate=True),
+            Input("tick_model", "n_intervals"),
+            State("geodb_state", "data"),
+            prevent_initial_call=True,
+        )
+        def refresh_geodb_state(_tick_n: int, geodb_state_data: Any) -> dict[str, Any]:
+            """Publish the runner state when it has changed since the browser last received it."""
+            state = self.geodb_runner.state()
+            data = geodb_state_data if isinstance(geodb_state_data, dict) else {}
+            if data.get("version") == state["version"]:
+                raise PreventUpdate
+            return state
         
     def _register_os_callbacks(self) -> None:
         @self.app.callback(
@@ -1588,12 +1622,12 @@ class TapMap:
             Output("modal_body", "className"),
             Output("modal_content_request", "data"),
             Input("modal_state", "data"),
-            State("geodb_event", "data"),
+            State("geodb_state", "data"),
             prevent_initial_call=False,
         )
         def modal_shell(
             modal_state_data: Any,
-            geodb_event_data: Any,
+            geodb_state_data: Any,
         ):
             """Open or close the modal and show its loading state."""
             is_open = isinstance(modal_state_data, dict)
@@ -1619,7 +1653,7 @@ class TapMap:
 
             content_request = {
                 "modal_state": modal_state_data,
-                "geodb_event": geodb_event_data,
+                "geodb_state": geodb_state_data,
             }
 
             return overlay_class, [placeholder], body_class, content_request
@@ -1646,7 +1680,7 @@ class TapMap:
                 raise PreventUpdate
 
             modal_state_data = content_request.get("modal_state")
-            geodb_event_data = content_request.get("geodb_event")
+            geodb_state_data = content_request.get("geodb_state")
             geo_path = str(self.runtime.geo_data_dir)
 
             with self._state_lock:
@@ -1655,7 +1689,7 @@ class TapMap:
                     snapshot,
                     ui_view,
                     geo_path,
-                    geodb_event_data,
+                    geodb_state_data,
                     bool(technical_details_data),
                     bool(notifications_data),
                 )
@@ -1665,16 +1699,16 @@ class TapMap:
         @self.app.callback(
             # GeoDB operations manage their own loading state.
             Output("modal_body", "children", allow_duplicate=True),
-            Input("geodb_event", "data"),
+            Input("geodb_state", "data"),
             State("modal_state", "data"),
             prevent_initial_call=True,
         )
         def geodb_status_renderer(
-            geodb_event_data: Any,
+            geodb_state_data: Any,
             modal_state_data: Any,
         ) -> list[Any]:
-            """Refresh the open GeoDB management screen after an operation."""
-            children = self._render_geodb_status(geodb_event_data, modal_state_data)
+            """Refresh the open GeoDB management screen when the runner state changes."""
+            children = self._render_geodb_status(geodb_state_data, modal_state_data)
 
             if children is None:
                 raise PreventUpdate

@@ -22,7 +22,7 @@ from dash._utils import AttributeDict
 
 from tapmap import app as app_module
 from tapmap.app import APP_META, TapMap
-from tapmap.geodb.service import GeoDbPair
+from tapmap.geodb.service import GeoDbPair, GeoDbResponse
 from tapmap.lifecycle import start_poller_thread
 from tapmap.model.appinfo import ApplicationMetadata, VerificationStatus
 from tapmap.mqtt_config import MqttConfig, mqtt_config_path, save_mqtt_config
@@ -900,6 +900,11 @@ def _find_by_id(children: object, component_id: str) -> Any | None:
     )
 
 
+def _geodb_state(event: dict[str, Any] | None, running_action: str | None = None) -> dict[str, Any]:
+    """Return GeoDB runner state as the browser receives it."""
+    return {"version": 2, "running_action": running_action, "event": event}
+
+
 @pytest.mark.parametrize(
     "modal_state_data",
     [
@@ -917,7 +922,8 @@ def test_render_geodb_status_returns_none_when_geodb_screen_not_open(
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         children = app._render_geodb_status(
-            {"action": "update", "response": _ACTIVE_MAXMIND_STATUS}, modal_state_data
+            _geodb_state({"action": "update", "response": _ACTIVE_MAXMIND_STATUS}),
+            modal_state_data,
         )
         assert children is None
     finally:
@@ -947,7 +953,7 @@ def test_render_geodb_status_renders_result_without_a_loading_placeholder(
             },
         }
 
-        children = app._render_geodb_status(geodb_event, modal_state)
+        children = app._render_geodb_status(_geodb_state(geodb_event), modal_state)
 
         assert children is not None
         assert not _has_class(children, "mx-spinner")
@@ -979,12 +985,53 @@ def test_render_geodb_status_hides_stale_event_before_modal_opened(tmp_path: Pat
             },
         }
 
-        children = app._render_geodb_status(stale_event, modal_state)
+        children = app._render_geodb_status(_geodb_state(stale_event), modal_state)
 
         status_node = _find_by_id(children, "geodb-status-text")
         assert status_node is not None
         assert status_node.children == ""
     finally:
+        app.close()
+
+
+def test_render_geodb_status_shows_progress_and_disables_operations_while_running(
+    tmp_path: Path,
+) -> None:
+    """Show the running operation's progress and disable the operation buttons."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None, "install_dbip"), modal_state)
+
+        assert _find_by_id(children, "geodb-status-text").children == "Installing DB-IP Lite…"
+        for button_id in ("btn_install_dbip", "btn_install_maxmind", "btn_check_databases"):
+            assert _find_by_id(children, button_id).disabled is True
+    finally:
+        app.close()
+
+
+def test_failed_geodb_operation_publishes_an_error_and_frees_the_runner(tmp_path: Path) -> None:
+    """Publish an error event and leave the runner idle when an operation raises."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    release = threading.Event()
+    try:
+
+        def _raise() -> GeoDbResponse:
+            """Fail like an unexpected error in an operation, once released."""
+            release.wait(timeout=5)
+            raise RuntimeError("unexpected")
+
+        app._start_geodb_operation("update", _raise)
+        update_thread = next(t for t in threading.enumerate() if t.name == "geodb-update")
+        release.set()
+        update_thread.join(timeout=5)
+
+        state = app.geodb_runner.state()
+        assert state["running_action"] is None
+        assert state["event"]["response"]["error"] == "operation_failed"
+    finally:
+        release.set()
         app.close()
 
 
@@ -1083,8 +1130,8 @@ def test_zoom_connections_still_clears_selected_country(tmp_path: Path) -> None:
         app.close()
 
 
-def test_modal_shell_no_longer_has_geodb_event_as_an_input(tmp_path: Path) -> None:
-    """Keep GeoDB events from triggering the modal loading shell."""
+def test_modal_shell_does_not_have_geodb_state_as_an_input(tmp_path: Path) -> None:
+    """Keep GeoDB state changes from triggering the modal loading shell."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         spec = _callback_by_outputs_and_input(
@@ -1100,24 +1147,24 @@ def test_modal_shell_no_longer_has_geodb_event_as_an_input(tmp_path: Path) -> No
         input_ids = {(i["id"], i["property"]) for i in spec["inputs"]}
         state_ids = {(i["id"], i["property"]) for i in spec["state"]}
 
-        assert ("geodb_event", "data") not in input_ids
+        assert ("geodb_state", "data") not in input_ids
         assert input_ids == {("modal_state", "data")}
-        assert ("geodb_event", "data") in state_ids
+        assert ("geodb_state", "data") in state_ids
     finally:
         app.close()
 
 
-def test_geodb_status_renderer_reacts_to_geodb_event_only(tmp_path: Path) -> None:
-    """Trigger GeoDB status rendering only from GeoDB events."""
+def test_geodb_status_renderer_reacts_to_geodb_state_only(tmp_path: Path) -> None:
+    """Trigger GeoDB status rendering only from GeoDB state changes."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         spec = _callback_by_outputs_and_input(
-            app, {("modal_body", "children")}, ("geodb_event", "data")
+            app, {("modal_body", "children")}, ("geodb_state", "data")
         )
         input_ids = {(i["id"], i["property"]) for i in spec["inputs"]}
         state_ids = {(i["id"], i["property"]) for i in spec["state"]}
 
-        assert input_ids == {("geodb_event", "data")}
+        assert input_ids == {("geodb_state", "data")}
         assert ("modal_state", "data") in state_ids
     finally:
         app.close()
