@@ -284,8 +284,7 @@ class TapMap:
             notification_learning_days=self.runtime.notification_learning_days,
         )
 
-        start_fig = self.ui.create_figure(([], self.my_location))
-        self.app.layout = self._build_layout(start_fig)
+        self.app.layout = self._build_layout
         self._register_callbacks()
         self._poll_count = 0
         self._modal_count = 0
@@ -303,15 +302,20 @@ class TapMap:
     def _modal_overlay_class(is_open: bool) -> str:
         return "modal-overlay is-open" if is_open else "modal-overlay"
 
-    def _build_layout(self, start_fig: Any) -> html.Div:
-        geo_status = self.geodb.local_status()
-        geo_ready = geo_status["provider"] != "none"
+    def _build_layout(self) -> html.Div:
+        """Build the page layout from the current application state."""
+        geodb_state = self.geodb_runner.state()
         initial_modal_state: dict[str, Any] | None = None
-        if not geo_ready:
+        if self.model.geoinfo.provider == "none":
+            event = geodb_state["event"]
+            # Start at the last result, e.g. a failed initial install, so the page shows it.
+            checked_at = event["response"]["checked_at"] if event else None
+            opened_at = checked_at or datetime.now().isoformat()
             initial_modal_state = {
                 "screen": self.SCR_GEODB_MANAGEMENT,
-                "t": datetime.now().isoformat(),
-                "payload": {"startup_required": True},
+                "t": opened_at,
+                # Closed automatically once an operation opens a pair (modal_controller).
+                "payload": {"is_startup": True},
             }
 
         initial_modal_open = bool(initial_modal_state)
@@ -329,25 +333,19 @@ class TapMap:
             initial_autostart_disabled = initial_decision.click_action == ClickAction.NONE
 
         if initial_modal_state is not None:
-            geo_path = str(self.runtime.geo_data_dir)
-            initial_body_children = self._as_children(
-                self.modal_text.geodb_management(
-                    status=geo_status,
-                    runtime_provider=self.model.geoinfo.provider,
-                    has_maxmind_credentials=self._has_maxmind_credentials,
-                    geo_data_dir=geo_path,
-                    is_docker=self.runtime.is_docker,
-                )
+            initial_body_children = self._geodb_management_children(
+                geodb_state, initial_modal_state["t"], str(self.runtime.geo_data_dir)
             )
             initial_body_class = self._class_for_modal_screen(self.SCR_GEODB_MANAGEMENT)
 
         return render_layout(
             app_name=self.runtime.meta.name,
-            start_fig=start_fig,
+            start_fig=self.ui.create_figure(([], self.my_location)),
             graph_config=self.graph_config,
             poll_interval_ms=POLL_INTERVAL_MS,
             status_cache_store=StatusCache().to_store(),
             initial_modal_state=initial_modal_state,
+            initial_geodb_state=geodb_state,
             initial_modal_open=initial_modal_open,
             initial_body_children=initial_body_children,
             initial_body_class=initial_body_class,
@@ -531,6 +529,15 @@ class TapMap:
                 self._open_selected_geodb_pair()
             self.my_location = self._resolve_my_location()
         return response
+
+    def _auto_install_dbip(self) -> None:
+        """Install DB-IP Lite if no valid database pair exists; return when it has finished."""
+        if self.geodb.selected_pair() is not None:
+            return
+        self.logger.info("No valid GeoIP database pair found; installing DB-IP Lite")
+        self.geodb_runner.run(
+            "install_dbip", lambda: self._run_geodb_operation(self._handle_geo_install_dbip)
+        )
 
     def _handle_geo_install_dbip(self) -> GeoDbResponse:
         """Install DB-IP Lite or switch to it."""
@@ -842,24 +849,18 @@ class TapMap:
         # Reset includes geo.fitbounds; pan and zoom omit it while the figure leaves it unset.
         return isinstance(relayout_data, dict) and "geo.fitbounds" in relayout_data
 
-    @staticmethod
     def _startup_geodb_modal_should_close(
-        modal_state: dict[str, Any] | None,
-        snapshot: Any,
+        self, modal_state: dict[str, Any] | None, geodb_state: Any
     ) -> bool:
-        """Return True when the startup GeoDB modal should close after a successful install."""
-        if not isinstance(modal_state, dict):
-            return False
-
-        payload = modal_state.get("payload")
-        payload_data = payload if isinstance(payload, dict) else {}
-        if not bool(payload_data.get("startup_required", False)):
-            return False
-
-        snapshot_data = snapshot if isinstance(snapshot, dict) else {}
-        snapshot_runtime_info = snapshot_data.get("runtime_info")
-        runtime_info = snapshot_runtime_info if isinstance(snapshot_runtime_info, dict) else {}
-        return bool(runtime_info.get("geoinfo_enabled", False))
+        """Return whether the startup GeoDB modal should close."""
+        payload = modal_state.get("payload") if isinstance(modal_state, dict) else None
+        is_startup = isinstance(payload, dict) and payload.get("is_startup") is True
+        state = geodb_state if isinstance(geodb_state, dict) else {}
+        return (
+            is_startup
+            and state.get("running_action") is None
+            and self.model.geoinfo.provider != "none"
+        )
 
     def _render_modal(
         self,
@@ -1686,7 +1687,8 @@ class TapMap:
             Output("modal_content_request", "data"),
             Input("modal_state", "data"),
             State("geodb_state", "data"),
-            prevent_initial_call=False,
+            # The layout function already renders the page-load modal.
+            prevent_initial_call=True,
         )
         def modal_shell(
             modal_state_data: Any,
@@ -1816,6 +1818,7 @@ class TapMap:
                 "n_clicks",
             ),
             Input("key_action", "data"),
+            Input("geodb_state", "data"),
             State("modal_state", "data"),
             State("open_ports_prefs", "data"),
             State("selected_country", "data"),
@@ -1840,6 +1843,7 @@ class TapMap:
             _sc_back_clicks: int | None,
             _insights_entry_clicks: list[int],
             key_action: Any,
+            geodb_state_data: Any,
             modal_state_data: Any,
             open_ports_prefs_data: Any,
             selected_country: Any,
@@ -1852,6 +1856,11 @@ class TapMap:
        
             if trigger == "btn_close":
                 return None
+
+            if trigger == "geodb_state":
+                if self._startup_geodb_modal_should_close(current_state, geodb_state_data):
+                    return None
+                raise PreventUpdate
 
             is_open = current_state is not None
             action = None
@@ -2095,7 +2104,10 @@ class TapMap:
             self._open_browser(url)
 
     def run(self) -> None:
-        """Bind the server, start the poller, launch the local UI, and block until shutdown."""
+        """Bind the server, start the poller, launch the local UI, and block until shutdown.
+
+        Without a valid GeoIP pair, the poller installs DB-IP Lite before its first poll.
+        """
         host = self.runtime.server_host
         port = self.runtime.server_port
         url = self._server_url()
@@ -2114,7 +2126,10 @@ class TapMap:
 
         server = make_server(host, port, self.app.server)
         self._poller_thread = start_poller_thread(
-            self.poll_once, POLL_INTERVAL_MS / 1000, self.lifecycle
+            self.poll_once,
+            POLL_INTERVAL_MS / 1000,
+            self.lifecycle,
+            before_first_poll=self._auto_install_dbip,
         )
 
         if icon is not None:

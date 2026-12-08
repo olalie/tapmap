@@ -21,6 +21,7 @@ import pytest
 from dash import html
 from dash._callback_context import context_value
 from dash._utils import AttributeDict
+from dash.exceptions import PreventUpdate
 
 from tapmap import app as app_module
 from tapmap.app import APP_META, TapMap
@@ -762,6 +763,60 @@ def test_geodb_modal_renders_without_reading_an_unavailable_keyring(
         app.close()
 
 
+def test_auto_install_skips_a_valid_pair(tmp_path: Path) -> None:
+    """Skip automatic installation when a valid pair exists."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(return_value=_pair(tmp_path, "maxmind"))
+        app.geodb.install = MagicMock()
+
+        app._auto_install_dbip()
+
+        app.geodb.install.assert_not_called()
+        assert app.geodb_runner.state()["event"] is None
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize("error", [None, "download_failed"])
+def test_auto_install_runs_dbip_install_through_the_runner(
+    tmp_path: Path, error: str | None
+) -> None:
+    """Install DB-IP Lite without a valid pair, publish the result and return when finished."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(return_value=None)
+        app.geodb.install = MagicMock(return_value={"message": "result", "error": error})
+
+        app._auto_install_dbip()
+
+        assert app.geodb.install.call_args.args[0] == "dbip"
+        state = app.geodb_runner.state()
+        assert state["running_action"] is None
+        assert state["event"]["action"] == "install_dbip"
+        assert state["event"]["response"]["error"] == error
+    finally:
+        app.close()
+
+
+def test_layout_reflects_a_running_auto_install(tmp_path: Path) -> None:
+    """Load the page with the runner state, progress and spinner while no pair is open."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        running = {"version": 1, "running_action": "install_dbip", "event": None}
+        app.geodb_runner.state = MagicMock(return_value=running)
+
+        layout = app.app.layout()
+
+        assert _find_by_id(layout, "geodb_state").data == running
+        status = _find_by_id(layout, "geodb-status-text")
+        assert status.children == "Installing DB-IP Lite…"
+        assert "geodb-running" in status.className
+        assert _find_by_id(layout, "btn_install_dbip").disabled is True
+    finally:
+        app.close()
+
+
 _TICK = {"prop_id": "tick_model.n_intervals", "value": 1}
 
 
@@ -1246,6 +1301,30 @@ def test_render_geodb_status_shows_switch_progress(tmp_path: Path) -> None:
         app.close()
 
 
+def test_layout_shows_a_failed_auto_install_with_retry(tmp_path: Path) -> None:
+    """Show the failed DB-IP install as an error with Retry on a page loaded after it."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        failure = {
+            "action": "install_dbip",
+            "response": {
+                "message": "Unable to download DB-IP Lite databases",
+                "error": "download_failed",
+                "checked_at": "2026-01-01T00:00:05",
+            },
+        }
+        app.geodb_runner.state = MagicMock(return_value=_geodb_state(failure))
+
+        layout = app.app.layout()
+
+        assert _find_by_id(layout, "btn_install_dbip").children == "Retry installation"
+        status = _find_by_id(layout, "geodb-status-text")
+        assert status.children == "Error: Unable to download DB-IP Lite databases"
+        assert status.className == "mx-status__value mx-status__value--error"
+    finally:
+        app.close()
+
+
 @pytest.mark.parametrize(
     ("has_credentials", "error", "expected_open"),
     [
@@ -1403,6 +1482,59 @@ def test_zoom_connections_still_clears_selected_country(tmp_path: Path) -> None:
         )
 
         assert result == (None, "connections")
+    finally:
+        app.close()
+
+
+_STARTUP_MODAL = {"screen": TapMap.SCR_GEODB_MANAGEMENT, "t": "", "payload": {"is_startup": True}}
+_MANUAL_MODAL = {"screen": TapMap.SCR_GEODB_MANAGEMENT, "t": "", "payload": {}}
+
+
+def _run_modal_controller_on_geodb_state(
+    app: TapMap, modal_state: dict[str, Any], geodb_state: dict[str, Any]
+) -> Any:
+    """Run the modal controller for a GeoDB state change and return the new modal state."""
+    spec = _callback_by_outputs_and_input(app, {("modal_state", "data")}, ("geodb_state", "data"))
+    # Every other input and state is None; the GeoDB branch does not read them.
+    values = {"geodb_state": geodb_state, "modal_state": modal_state}
+    args = [values.get(item["id"]) for item in [*spec["inputs"], *spec["state"]]]
+    triggered = {"prop_id": "geodb_state.data", "value": geodb_state}
+    return _run_callback(spec, triggered, *args)
+
+
+def test_startup_geodb_modal_closes_once_an_operation_opens_a_pair(tmp_path: Path) -> None:
+    """Close the startup modal when the runner is idle and a pair is open."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="dbip")
+
+        result = _run_modal_controller_on_geodb_state(app, _STARTUP_MODAL, _geodb_state(None))
+
+        assert result is None
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("modal_state", "running_action", "provider"),
+    [
+        pytest.param(_STARTUP_MODAL, "install_dbip", "none", id="startup-install-running"),
+        pytest.param(_STARTUP_MODAL, None, "none", id="startup-install-failed"),
+        pytest.param(_MANUAL_MODAL, None, "dbip", id="manually-opened"),
+    ],
+)
+def test_geodb_modal_stays_open_otherwise(
+    tmp_path: Path, modal_state: dict[str, Any], running_action: str | None, provider: str
+) -> None:
+    """Keep the modal while an operation runs, without an open pair, or when opened manually."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider=provider)
+
+        with pytest.raises(PreventUpdate):
+            _run_modal_controller_on_geodb_state(
+                app, modal_state, _geodb_state(None, running_action)
+            )
     finally:
         app.close()
 

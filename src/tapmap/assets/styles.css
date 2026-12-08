@@ -631,6 +631,11 @@ summary.mx-acc-header:hover {
   margin: 0 0 12px 0;
 }
 
+/* Same red as a failed application verification. */
+.mx-status__value--error {
+  color: #ff4444;
+}
+
 .mx-manual-install {
   margin-top: 4px;
   padding-top: 14px;

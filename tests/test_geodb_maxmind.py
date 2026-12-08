@@ -262,4 +262,5 @@ class TestDownloadPair:
             response = service.install("maxmind", lambda _pair: None)
 
         assert response["error"] == "download_failed"
+        assert response["message"] == "Unable to download MaxMind GeoLite2 databases"
         assert LICENSE_KEY not in caplog.text

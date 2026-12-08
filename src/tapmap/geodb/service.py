@@ -177,8 +177,9 @@ class GeoDbService:
                 else:
                     self.dbip.download_pair_to(staged_dir)
             except Exception:
-                logger.exception("Unable to download provider databases")
-                return self._result("Unable to download provider databases", "download_failed")
+                message = f"Unable to download {PROVIDER_NAMES[provider]} databases"
+                logger.exception(message)
+                return self._result(message, "download_failed")
 
             if not self._validate_staged_pair(provider, staged_dir):
                 return self._result("Downloaded databases failed validation", "validation_failed")
