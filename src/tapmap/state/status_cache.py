@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import Any, TypedDict
 
 from .normalization import safe_str
+from .service_entries import format_protocols
 
 Proto = str
 Ip = str
@@ -306,8 +307,6 @@ class StatusCache:
             port = entry.get("port")
             port_txt = str(int(port)) if isinstance(port, int) else "-"
 
-            proto = self._normalize_proto(entry.get("proto"))
-
             asn_org = safe_str(entry.get("asn_org")) or "-"
             city = safe_str(entry.get("city")) or ""
             country = safe_str(entry.get("country")) or ""
@@ -316,7 +315,8 @@ class StatusCache:
             procs_txt = self._format_procs_with_pids(entry)
 
             addr = f"{ip}:{port_txt}"
-            lines.append(f"{addr:<22} ({proto})  procs={procs_txt}  {asn_org}  place={place}")
+            protocols = format_protocols(entry)
+            lines.append(f"{addr:<22} ({protocols})  procs={procs_txt}  {asn_org}  place={place}")
 
         return "\n".join(lines)
 

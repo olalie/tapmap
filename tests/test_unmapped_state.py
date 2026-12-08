@@ -56,13 +56,14 @@ def test_merge_creates_entry_keyed_by_ip_port() -> None:
 
 
 def test_merge_deduplicates_repeated_observations_of_the_same_service() -> None:
-    """Repeated merges of the same (ip, port) accumulate into one entry, not several."""
+    """Repeated merges of the same (ip, port) accumulate into one entry with every protocol."""
     state = UnmappedState()
 
-    state.merge([_candidate()])
+    state.merge([_candidate(proto="udp")])
     cache = state.merge([_candidate()])
 
     assert len(cache) == 1
+    assert cache["203.0.113.7|8443"]["protocols"] == ["tcp", "udp"]
 
 
 def test_merge_contains_no_geoip_fields() -> None:

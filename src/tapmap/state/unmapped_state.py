@@ -50,7 +50,7 @@ class UnmappedState:
             if port <= 0:
                 continue
 
-            proto = safe_str(candidate.get("proto")) or None
+            proto = safe_str(candidate.get("proto"))
             process_name = safe_str(candidate.get("process_name"))
             pid = safe_int(candidate.get("pid"))
             exe = safe_str(candidate.get("exe")) or None
@@ -59,15 +59,16 @@ class UnmappedState:
             entry = cache.get(key)
 
             if not isinstance(entry, dict):
-                entry = self._new_entry(candidate, ip=ip, port=port, proto=proto)
+                entry = self._new_entry(candidate, ip=ip, port=port)
                 cache[key] = entry
 
             entry["last_seen"] = now
+            service_entries.merge_protocol(entry, proto)
 
             service_entries.merge_missing_attrs(
                 entry,
                 candidate,
-                attrs=("proto", "service"),
+                attrs=("service",),
             )
 
             service_entries.merge_application(
@@ -110,14 +111,12 @@ class UnmappedState:
                 del cache[key]
 
     @staticmethod
-    def _new_entry(
-        candidate: dict[str, Any], *, ip: str, port: int, proto: str | None
-    ) -> dict[str, Any]:
-        """Return a new entry dict for one unmapped service."""
+    def _new_entry(candidate: dict[str, Any], *, ip: str, port: int) -> dict[str, Any]:
+        """Create an unmapped service entry."""
         return {
             "ip": ip,
             "port": port,
-            "proto": proto,
+            "protocols": [],
             "service": candidate.get("service"),
             "applications": {},
         }

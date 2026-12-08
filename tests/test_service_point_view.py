@@ -389,6 +389,21 @@ def test_build_view_from_cache_technical_details_on_matches_existing_format() ->
     assert "verified" not in detail.lower()
 
 
+def test_build_view_from_cache_shows_and_counts_every_protocol_of_a_service() -> None:
+    """Show TCP and UDP to one IP and port on one address line, counted as two services."""
+    cache = ConnectionState().merge(
+        [_candidate(proto="udp"), _candidate(proto="tcp"), _candidate(ip="1.1.1.1")]
+    )
+
+    view = ServicePointViewBuilder().build_view_from_cache(cache, technical_details_enabled=True)
+
+    assert cache["8.8.8.8|443"]["protocols"] == ["tcp", "udp"]
+    assert "8.8.8.8:443 (tcp, udp)" in view["details"]["0"]
+    assert "1.1.1.1:443 (tcp)" in view["details"]["0"]
+    assert "(3 services)" in view["summaries"]["0"]
+    assert "Services:     3 |" in view["details"]["0"]
+
+
 def test_build_view_from_cache_shows_failed_app_sharing_endpoint_with_verified_app() -> None:
     """A failed application is never hidden by a verified application at the same endpoint."""
     builder = ServicePointViewBuilder()
@@ -472,7 +487,7 @@ def test_format_org_block_shows_process_app_and_executable_fields() -> None:
     entry = {
         "ip": "8.8.8.8",
         "port": 443,
-        "proto": "tcp",
+        "protocols": ["tcp"],
         "applications": {
             (None, "/opt/firefox/firefox.exe"): {
                 "exe": "/opt/firefox/firefox.exe",
@@ -527,7 +542,7 @@ def test_format_org_block_shows_unknown_for_unresolved_executable() -> None:
     entry = {
         "ip": "8.8.8.8",
         "port": 443,
-        "proto": "tcp",
+        "protocols": ["tcp"],
         "applications": {
             (None, UNKNOWN_APP_KEY): {
                 "exe": None,
@@ -551,7 +566,7 @@ def test_format_org_block_separates_multiple_process_blocks_with_one_blank_line(
     entry = {
         "ip": "8.8.8.8",
         "port": 443,
-        "proto": "tcp",
+        "protocols": ["tcp"],
         "applications": {
             (None, "/opt/a.exe"): {
                 "exe": "/opt/a.exe",
@@ -581,7 +596,7 @@ def test_format_org_block_has_no_blank_line_between_connections() -> None:
         {
             "ip": "8.8.8.8",
             "port": 443,
-            "proto": "tcp",
+            "protocols": ["tcp"],
             "applications": {
                 (None, "/opt/a.exe"): {
                     "exe": "/opt/a.exe",
@@ -595,7 +610,7 @@ def test_format_org_block_has_no_blank_line_between_connections() -> None:
         {
             "ip": "1.1.1.1",
             "port": 443,
-            "proto": "tcp",
+            "protocols": ["tcp"],
             "applications": {
                 (None, "/opt/b.exe"): {
                     "exe": "/opt/b.exe",
@@ -657,7 +672,7 @@ def _same_path_entry(statuses: dict[str | None, str]) -> dict[str, Any]:
     return {
         "ip": "8.8.8.8",
         "port": 443,
-        "proto": "tcp",
+        "protocols": ["tcp"],
         "asn_org": "Google LLC",
         "applications": applications,
     }

@@ -163,7 +163,7 @@ def test_for_action_menu_unmapped_routes_to_unmapped_view() -> None:
         "203.0.113.7|8443": {
             "ip": "203.0.113.7",
             "port": 8443,
-            "proto": "tcp",
+            "protocols": ["tcp"],
             "service": "https",
             "applications": {},
         }

@@ -25,13 +25,13 @@ def test_format_ui_cache_text_custom_header_replaces_default() -> None:
 
 
 def test_format_ui_cache_text_formats_entry_fields() -> None:
-    """Entry line contains IP, proto, ASN org, and place."""
+    """Entry line contains IP, all protocols, ASN org, and place."""
     cache = status_cache.StatusCache()
     ui_cache = {
         "8.8.8.8|53": {
             "ip": "8.8.8.8",
             "port": 53,
-            "proto": "udp",
+            "protocols": ["tcp", "udp"],
             "asn_org": "Google LLC",
             "city": "Mountain View",
             "country": "US",
@@ -40,7 +40,7 @@ def test_format_ui_cache_text_formats_entry_fields() -> None:
     text = cache.format_ui_cache_text(ui_cache, header="HDR")
 
     assert "8.8.8.8:53" in text
-    assert "(udp)" in text
+    assert "(tcp, udp)" in text
     assert "Google LLC" in text
     assert "Mountain View, US" in text
     assert "Cache entries: 1" in text
