@@ -184,7 +184,10 @@ def test_for_action_menu_unmapped_routes_to_unmapped_view() -> None:
 def test_geodb_management_maxmind_links_open_maxmind_pages() -> None:
     """MaxMind signup and license key links open MaxMind pages in a new tab."""
     result = _builder().geodb_management(
-        status={"provider": "none"}, geo_data_dir="/data/geo", is_docker=False
+        status={"provider": "none"},
+        runtime_provider="none",
+        geo_data_dir="/data/geo",
+        is_docker=False,
     )
     rendered = repr(result)
 

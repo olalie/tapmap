@@ -536,15 +536,6 @@ summary.mx-acc-header:hover {
   margin: 12px 0 20px 0;
 }
 
-.mx-geodb-choices--single {
-  grid-template-columns: 1fr;
-  max-width: 460px;
-}
-
-.mx-geodb-choices--single .mx-geodb-card {
-  width: 100%;
-}
-
 .mx-geodb-card {
   margin: 0;
   display: flex;

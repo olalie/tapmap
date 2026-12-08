@@ -46,7 +46,7 @@ from werkzeug.serving import make_server
 from tapmap import __version__
 from tapmap.geodb import GeoDbService
 from tapmap.geodb.runner import GeoDbAction, GeoDbRunner
-from tapmap.geodb.service import GeoDbResponse
+from tapmap.geodb.service import ActivatePair, GeoDbPair, GeoDbResponse
 from tapmap.history_backup import backup_corrupt_file
 from tapmap.insights_persistence import (
     build_daily_report as persist_build_daily_report,
@@ -330,6 +330,7 @@ class TapMap:
             initial_body_children = self._as_children(
                 self.modal_text.geodb_management(
                     status=geo_status,
+                    runtime_provider=self.model.geoinfo.provider,
                     geo_data_dir=geo_path,
                     is_docker=self.runtime.is_docker,
                 )
@@ -482,55 +483,54 @@ class TapMap:
             True when the open readers match the disk selection.
         """
         pair = self.geodb.selected_pair()
-        with self._model_lock:
-            if pair is None:
+        if pair is None:
+            with self._model_lock:
                 self.model.geoinfo.close()
-                return True
-            try:
-                self.model.geoinfo.reload(
-                    provider=pair.provider,
-                    city_db=pair.city_db,
-                    asn_db=pair.asn_db,
-                )
-            except Exception:
-                self.logger.exception("Unable to open GeoIP databases")
-                return False
-        return True
-
-    def _reload_geodb_runtime(self) -> bool:
-        """Reload GeoDB readers and refresh runtime state.
-
-        Returns:
-            True when the disk-selected pair is open.
-        """
-        if not self._open_selected_geodb_pair() or not self.model.geoinfo.enabled:
+            return True
+        try:
+            self._activate_geodb_pair(pair)
+        except Exception:
+            self.logger.exception("Unable to open GeoIP databases")
             return False
-
-        self.my_location = self._resolve_my_location()
         return True
 
-    def _reload_after_geodb_operation(
-        self,
-        response: GeoDbResponse,
-    ) -> GeoDbResponse:
-        """Reload runtime readers after successful GeoDB operations."""
-        # New MMDB files are not used until runtime readers are reloaded.
-        if (
-            response.get("error") is None
-            and not self._reload_geodb_runtime()
-        ):
-            response["error"] = "reload_failed"
-            response["message"] = (
-                f'{response.get("message", "")} '
-                "Runtime reload failed."
-            ).strip()
+    def _activate_geodb_pair(self, pair: GeoDbPair) -> None:
+        """Activate pair in the GeoIP readers; raise and keep the current readers on failure."""
+        with self._model_lock:
+            self.model.geoinfo.reload(
+                provider=pair.provider,
+                city_db=pair.city_db,
+                asn_db=pair.asn_db,
+            )
 
+    def _run_geodb_pair_operation(
+        self, operation: Callable[[ActivatePair], GeoDbResponse]
+    ) -> GeoDbResponse:
+        """Run a GeoDB operation that activates a pair, and return its response.
+
+        After a successful activation, open the disk-selected pair when it differs
+        from the open readers, then resolve my location again.
+        """
+        is_activated = False
+
+        def activate(pair: GeoDbPair) -> None:
+            """Activate pair and record the activation."""
+            nonlocal is_activated
+            self._activate_geodb_pair(pair)
+            is_activated = True
+
+        response = operation(activate)
+        if is_activated:
+            selected = self.geodb.selected_pair()
+            selected_provider = selected.provider if selected is not None else "none"
+            if selected_provider != self.model.geoinfo.provider:
+                self._open_selected_geodb_pair()
+            self.my_location = self._resolve_my_location()
         return response
-    
+
     def _handle_geo_install_dbip(self) -> GeoDbResponse:
-        return self._reload_after_geodb_operation(
-            self.geodb.install("dbip")
-        )
+        """Install DB-IP Lite or switch to it."""
+        return self._run_geodb_pair_operation(lambda activate: self.geodb.install("dbip", activate))
 
     def _resolve_maxmind_install_credentials(
         self,
@@ -551,6 +551,7 @@ class TapMap:
         account_id: Any,
         license_key: Any,
     ) -> GeoDbResponse:
+        """Validate and store MaxMind credentials, then install MaxMind GeoLite2 or switch to it."""
         account_id_text, license_key_text = self._resolve_maxmind_install_credentials(
             account_id,
             license_key,
@@ -581,19 +582,24 @@ class TapMap:
             status["error"] = "credential_store_failed"
             return status
 
-        return self._reload_after_geodb_operation(
-            self.geodb.install("maxmind")
+        return self._run_geodb_pair_operation(
+            lambda activate: self.geodb.install("maxmind", activate)
         )
-    
+
     def _handle_geo_update(self) -> GeoDbResponse:
-        return self._reload_after_geodb_operation(
-            self.geodb.update()
-        )
-    
+        """Update the disk-selected provider's databases."""
+        return self._run_geodb_pair_operation(self.geodb.update)
+
     def _handle_geo_recheck(self) -> GeoDbResponse:
-        return self._reload_after_geodb_operation(
-            self.geodb.recheck()
-        )
+        """Open the disk-selected pair, or close the readers without one, and report status."""
+        is_open = self._open_selected_geodb_pair()
+        if is_open:
+            self.my_location = self._resolve_my_location()
+        status = self.geodb.recheck()
+        if not is_open:
+            status["message"] = "Databases could not be loaded"
+            status["error"] = "reload_failed"
+        return status
 
     def _run_geodb_operation(self, handler: Callable[[], GeoDbResponse]) -> GeoDbResponse:
         """Run a GeoDB operation and handle unexpected errors."""
@@ -940,6 +946,7 @@ class TapMap:
         return self._as_children(
             self.modal_text.geodb_management(
                 status=self.geodb.local_status(),
+                runtime_provider=self.model.geoinfo.provider,
                 geo_data_dir=geo_data_dir,
                 is_docker=self.runtime.is_docker,
                 geodb_event=state.get("event"),

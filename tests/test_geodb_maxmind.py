@@ -245,7 +245,7 @@ class TestDownloadPair:
         monkeypatch.setattr(requests, "get", fake_get)
 
         with caplog.at_level("ERROR", logger="tapmap.geodb.service"):
-            response = service.install("maxmind")
+            response = service.install("maxmind", lambda _pair: None)
 
         assert response["error"] == "download_failed"
         assert LICENSE_KEY not in caplog.text

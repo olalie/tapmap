@@ -40,6 +40,11 @@ GEODB_PROGRESS_TEXT = {
     "update": "Checking for updates…",
     "recheck": "Checking databases…",
 }
+# Install actions run while a provider is active switch to the other provider.
+GEODB_SWITCH_PROGRESS_TEXT = {
+    "install_dbip": "Switching to DB-IP Lite…",
+    "install_maxmind": "Switching to MaxMind GeoLite2…",
+}
 
 
 class ModalTextBuilder:
@@ -505,10 +510,57 @@ class ModalTextBuilder:
 
         return [header, table]
 
+    @staticmethod
+    def _maxmind_credential_fields(is_docker: bool) -> list[Any]:
+        """Return the MaxMind registration links, credential inputs and storage note."""
+        return [
+            html.A(
+                "Create free MaxMind account",
+                href="https://www.maxmind.com/en/create-account",
+                target="_blank",
+                rel="noopener noreferrer",
+                className="mx-link",
+            ),
+            html.A(
+                "Create MaxMind credentials",
+                href="https://www.maxmind.com/en/accounts/current/license-key",
+                target="_blank",
+                rel="noopener noreferrer",
+                className="mx-link",
+            ),
+            html.Div(
+                className="mx-form-grid",
+                children=[
+                    html.Label("Account ID"),
+                    dcc.Input(
+                        id="input_maxmind_account_id",
+                        type="text",
+                        value="",
+                        placeholder="Account ID",
+                        className="mx-input mx-input--narrow",
+                    ),
+                    html.Label("License Key"),
+                    dcc.Input(
+                        id="input_maxmind_license_key",
+                        type="text",
+                        value="",
+                        placeholder="License Key",
+                        className="mx-input mx-input--narrow",
+                    ),
+                ],
+            ),
+            html.P(
+                "Stored in Docker data directory for future updates."
+                if is_docker
+                else "Stored securely in keyring for future updates."
+            ),
+        ]
+
     def geodb_management(
         self,
         *,
         status: dict[str, Any],
+        runtime_provider: str,
         geo_data_dir: str,
         is_docker: bool,
         geodb_event: dict[str, Any] | None = None,
@@ -516,8 +568,10 @@ class ModalTextBuilder:
         modal_opened_at: str | None = None,
     ) -> list[Any]:
             """Render the GeoDB management modal."""
-            provider = safe_str(status.get("provider")) or "none"
+            provider = runtime_provider
             no_provider = provider == "none"
+            # After a failed reload or manual file changes.
+            is_provider_mismatch = provider != (safe_str(status.get("provider")) or "none")
 
 
             response = {}
@@ -550,7 +604,12 @@ class ModalTextBuilder:
 
             is_running = running_action is not None
             if is_running:
-                status_text = GEODB_PROGRESS_TEXT[running_action]
+                if not no_provider and running_action in GEODB_SWITCH_PROGRESS_TEXT:
+                    status_text = GEODB_SWITCH_PROGRESS_TEXT[running_action]
+                else:
+                    status_text = GEODB_PROGRESS_TEXT[running_action]
+            elif is_provider_mismatch and not status_text:
+                status_text = "Databases could not be loaded. Recheck databases."
             if no_provider:
                 return [
                     self._h1("GeoIP Database Management"),
@@ -578,46 +637,7 @@ class ModalTextBuilder:
                                         ],
                                         className="mx-feature-list",
                                     ),
-                                    html.A(
-                                        "Create free MaxMind account",
-                                        href="https://www.maxmind.com/en/create-account",
-                                        target="_blank",
-                                        rel="noopener noreferrer",
-                                        className="mx-link",
-                                    ),
-                                    html.A(
-                                        "Create MaxMind credentials",
-                                        href="https://www.maxmind.com/en/accounts/current/license-key",
-                                        target="_blank",
-                                        rel="noopener noreferrer",
-                                        className="mx-link",
-                                    ),
-                                    html.Div(
-                                        className="mx-form-grid",
-                                        children=[
-                                            html.Label("Account ID"),
-                                            dcc.Input(
-                                                id="input_maxmind_account_id",
-                                                type="text",
-                                                value="",
-                                                placeholder="Account ID",
-                                                className="mx-input mx-input--narrow",
-                                            ),
-                                            html.Label("License Key"),
-                                            dcc.Input(
-                                                id="input_maxmind_license_key",
-                                                type="text",
-                                                value="",
-                                                placeholder="License Key",
-                                                className="mx-input mx-input--narrow",
-                                            ),
-                                        ],
-                                    ),
-                                    html.P(
-                                        "Stored in Docker data directory for future updates."
-                                        if is_docker
-                                        else "Stored securely in keyring for future updates."
-                                    ),
+                                    *self._maxmind_credential_fields(is_docker),
                                     html.Button(
                                         "Install MaxMind database files",
                                         id="btn_install_maxmind",
@@ -765,10 +785,59 @@ class ModalTextBuilder:
                     html.Span("Recommended", className="mx-pill")
                 )
 
+            local_date = (
+                "unknown" if is_provider_mismatch else safe_str(status.get("local_display_date"))
+            )
+
+            if provider == "dbip":
+                switch_card = html.Div(
+                    className="mx-geodb-card",
+                    children=[
+                        html.Div(
+                            [
+                                html.H2("MaxMind GeoLite2"),
+                                html.Span("", className="mx-pill mx-pill--spacer"),
+                            ],
+                            className="mx-geodb-card__header",
+                        ),
+                        *self._maxmind_credential_fields(is_docker),
+                        html.Button(
+                            "Switch to MaxMind GeoLite2",
+                            id="btn_install_maxmind",
+                            disabled=is_running,
+                            n_clicks=0,
+                            className="mx-btn mx-btn--primary mx-btn--nowrap",
+                            type="button",
+                        ),
+                    ],
+                )
+            else:
+                switch_card = html.Div(
+                    className="mx-geodb-card",
+                    children=[
+                        html.Div(
+                            [
+                                html.H2("DB-IP Lite"),
+                                html.Span("", className="mx-pill mx-pill--spacer"),
+                            ],
+                            className="mx-geodb-card__header",
+                        ),
+                        html.P("MaxMind database files are removed after switching."),
+                        html.Button(
+                            "Switch to DB-IP Lite",
+                            id="btn_install_dbip",
+                            disabled=is_running,
+                            n_clicks=0,
+                            className="mx-btn mx-btn--primary mx-btn--nowrap",
+                            type="button",
+                        ),
+                    ],
+                )
+
             return [
                 self._h1("GeoIP Database Management"),
                 html.Div(
-                    className="mx-geodb-choices mx-geodb-choices--single",
+                    className="mx-geodb-choices",
                     children=[
                         html.Div(
                             className="mx-geodb-card",
@@ -777,14 +846,12 @@ class ModalTextBuilder:
                                     header_children,
                                     className="mx-geodb-card__header",
                                 ),
-                                html.P(
-                                    f"Local version/date: "
-                                    f"{safe_str(status.get('local_display_date'))}"
-                                ),
+                                html.P(f"Local version/date: {local_date}"),
                                 html.Button(
                                     "Update databases",
                                     id="btn_update_databases",
-                                    disabled=is_running,
+                                    # Update acts on the disk pair, not the displayed provider.
+                                    disabled=is_running or is_provider_mismatch,
                                     n_clicks=0,
                                     className="mx-btn mx-btn--primary mx-btn--nowrap",
                                     type="button",
@@ -796,7 +863,8 @@ class ModalTextBuilder:
                                     className="mx-status__value",
                                 )
                             ],
-                        )
+                        ),
+                        switch_card,
                     ],
                 ),
                 html.Div(
