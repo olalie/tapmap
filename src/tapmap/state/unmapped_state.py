@@ -6,6 +6,7 @@ Contains no mapped-only GeoIP fields.
 from __future__ import annotations
 
 import logging
+from collections.abc import Set
 from datetime import datetime
 from typing import Any
 
@@ -75,6 +76,11 @@ class UnmappedState:
 
         self._prune_cache(cache, now)
         return cache
+
+    def discard(self, service_keys: Set[str]) -> None:
+        """Remove entries matching the given service keys."""
+        for key in self._cache.keys() & service_keys:
+            del self._cache[key]
 
     def pending_application_keys(self) -> set[service_entries.ApplicationKey]:
         """Return the application keys of cached applications awaiting verification."""

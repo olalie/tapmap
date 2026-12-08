@@ -268,6 +268,35 @@ def test_analyze_routes_public_with_geo_to_connection_state_only() -> None:
     assert unmapped_state.cache == {}
 
 
+def test_analyze_removes_unmapped_services_once_they_are_mapped() -> None:
+    """Remove a service from Unmapped once mapped; keep services never mapped."""
+    connection_state = ConnectionState()
+    unmapped_state = UnmappedState()
+    analyzer = _analyzer(connection_state, unmapped_state)
+    analyzer.analyze(
+        [_connection(lat=None, lon=None), _connection(ip="1.1.1.1", lat=None, lon=None)]
+    )
+
+    analyzer.analyze([_connection()])
+
+    assert list(unmapped_state.cache) == ["1.1.1.1|443"]
+    assert list(connection_state.cache) == ["8.8.8.8|443"]
+
+
+def test_analyze_keeps_previously_mapped_services_out_of_unmapped() -> None:
+    """Keep a mapped service and its first location after a later missed lookup."""
+    connection_state = ConnectionState()
+    unmapped_state = UnmappedState()
+    analyzer = _analyzer(connection_state, unmapped_state)
+    analyzer.analyze([_connection()])
+
+    analyzer.analyze([_connection(lat=None, lon=None)])
+
+    assert unmapped_state.cache == {}
+    entry = connection_state.cache["8.8.8.8|443"]
+    assert (entry["lat"], entry["lon"]) == (37.4, -122.1)
+
+
 def test_verification_backfill_does_not_suppress_a_later_verification_failed_event() -> None:
     """Verify that backfill does not suppress a later verification failure."""
     significant_connections = SignificantConnections([])

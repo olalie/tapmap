@@ -49,6 +49,7 @@ class ConnectionAnalyzer:
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Update ConnectionState, UnmappedState, Significant Connections, and Insights.
 
+        Unmapped contains only services without a location in the mapped cache.
         Insights is derived only from mapped PUBLIC connections. Notification
         eligibility is evaluated once, before this poll updates Insights; the
         learning period completion is recorded in insights_state. Returns the
@@ -102,5 +103,7 @@ class ConnectionAnalyzer:
 
         self.connection_state.merge(mapped)
         self.unmapped_state.merge(unmapped)
+        # The mapped cache takes precedence over Unmapped.
+        self.unmapped_state.discard(self.connection_state.cache.keys())
 
         return process_insights(mapped, self.insights_state.insights, now), notifiable_events
