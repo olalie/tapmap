@@ -13,7 +13,7 @@ import pytest
 import requests
 
 from tapmap.app import APP_META
-from tapmap.geodb.maxmind import MaxMindProvider
+from tapmap.geodb.maxmind import InvalidCredentialsError, MaxMindProvider
 from tapmap.geodb.service import GeoDbService
 from tapmap.runtime import RuntimeContext
 
@@ -70,10 +70,10 @@ def _runtime_ctx(tmp_path: Path) -> RuntimeContext:
 
 class TestValidateCredentials:
     @pytest.mark.parametrize(
-        ("status_code", "expected_message"),
+        ("status_code", "expected_message", "is_rejected"),
         [
-            (401, "Invalid MaxMind credentials."),
-            (500, "MaxMind request failed (HTTP 500)."),
+            (401, "Invalid MaxMind credentials.", True),
+            (500, "MaxMind request failed (HTTP 500).", False),
         ],
     )
     def test_http_error_does_not_leak_license_key(
@@ -82,8 +82,9 @@ class TestValidateCredentials:
         tmp_path: Path,
         status_code: int,
         expected_message: str,
+        is_rejected: bool,
     ) -> None:
-        """HTTPError branches keep their public message but drop the raw request error."""
+        """Keep the public message, drop the raw request error, and mark only a 401 as rejected."""
         provider = MaxMindProvider(tmp_path)
         url = _leaking_url(provider, provider.CITY_DOWNLOAD_NAME)
 
@@ -96,6 +97,7 @@ class TestValidateCredentials:
             provider.validate_credentials(ACCOUNT_ID, LICENSE_KEY)
 
         assert str(exc_info.value) == expected_message
+        assert isinstance(exc_info.value, InvalidCredentialsError) is is_rejected
         _assert_license_key_absent(exc_info.value)
 
     def test_connection_error_does_not_leak_license_key(
@@ -149,23 +151,35 @@ class TestFetchRemoteVersion:
 
         assert provider.fetch_remote_version() == "2026-12-04"
 
+    @pytest.mark.parametrize(
+        ("status_code", "expected_type", "expected_message"),
+        [
+            (401, InvalidCredentialsError, "Invalid MaxMind credentials."),
+            (503, RuntimeError, "Unable to fetch MaxMind remote version"),
+        ],
+    )
     def test_head_failure_does_not_leak_license_key(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        status_code: int,
+        expected_type: type[Exception],
+        expected_message: str,
     ) -> None:
-        """A failed remote-version check must not chain the raw request error."""
+        """A failed remote-version check reports rejected credentials apart, without the key."""
         provider = MaxMindProvider(tmp_path)
         monkeypatch.setattr(provider, "load_credentials", lambda: (ACCOUNT_ID, LICENSE_KEY))
         url = _leaking_url(provider, provider.CITY_DOWNLOAD_NAME)
 
         def fake_head(*_args: Any, **_kwargs: Any) -> Any:
-            raise _http_error(503, url)
+            raise _http_error(status_code, url)
 
         monkeypatch.setattr(requests, "head", fake_head)
 
-        with pytest.raises(RuntimeError) as exc_info:
+        with pytest.raises(expected_type) as exc_info:
             provider.fetch_remote_version()
 
-        assert str(exc_info.value) == "Unable to fetch MaxMind remote version"
+        assert str(exc_info.value) == expected_message
         _assert_license_key_absent(exc_info.value)
 
 

@@ -533,7 +533,7 @@ summary.mx-acc-header:hover {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
-  margin: 12px 0 20px 0;
+  margin: 12px 0;
 }
 
 .mx-geodb-card {
@@ -574,10 +574,6 @@ summary.mx-acc-header:hover {
   text-shadow: 0 0 10px rgba(0, 255, 102, 0.12);
   transform: translateY(-1px);
   white-space: nowrap;
-}
-
-.mx-pill--spacer {
-  visibility: hidden;
 }
 
 .mx-form-row {
@@ -632,7 +628,7 @@ summary.mx-acc-header:hover {
 .mx-status__value {
   color: var(--mx-green);
   min-height: 1.4em;
-  margin-top: 12px;
+  margin: 0 0 12px 0;
 }
 
 .mx-manual-install {
@@ -704,29 +700,29 @@ summary.mx-acc-header:hover {
   white-space: nowrap;
 }
 
-.modal-body ul.mx-feature-list {
-  list-style: none;
-  margin: 1px 0 2px 0;
-  padding: 0;
+/* Cards share a grid row; actions align at the bottom. */
+.mx-geodb-card__action {
+  margin-top: auto;
 }
 
-.mx-feature-list li {
-  margin: 0;
-  line-height: 1.3;
+.mx-geodb-credentials {
+  margin-bottom: 10px;
 }
 
-.mx-geodb-right-column {
+.mx-geodb-credentials summary {
+  cursor: pointer;
+  color: var(--mx-green);
+  font-size: 0.85rem;
+  margin: 4px 0;
+}
+
+.mx-geodb-credentials__body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.mx-geodb-status-card {
-  flex: 1;
+  gap: 2px;
 }
 
 #geodb-status-text {
-  flex: 1;
   display: flex;
   align-items: center;
 }

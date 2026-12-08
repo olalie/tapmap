@@ -15,6 +15,7 @@ import tapmap
 from tapmap import app as app_module
 from tapmap.app import APP_META, TapMap, _build_arg_parser
 from tapmap.autostart import linux_autostart, macos_autostart, windows_autostart
+from tapmap.geodb.maxmind import InvalidCredentialsError
 from tapmap.mqtt_config import MqttConfig, mqtt_config_path, save_mqtt_config
 from tapmap.runtime import RuntimeContext
 from tapmap.state.autostart import (
@@ -340,7 +341,7 @@ def test_tapmap_startup_skips_missing_geo_modal_when_maxmind_pair_is_available(
         app.close()
 
 
-def test_resolve_maxmind_install_credentials_prefers_ui_values(monkeypatch, tmp_path: Path) -> None:
+def test_resolve_maxmind_credentials_prefers_ui_values(monkeypatch, tmp_path: Path) -> None:
     """UI MaxMind credentials override stored values when both are present."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
@@ -350,7 +351,7 @@ def test_resolve_maxmind_install_credentials_prefers_ui_values(monkeypatch, tmp_
             lambda: ("stored-account", "stored-license"),
         )
 
-        account_id, license_key = app._resolve_maxmind_install_credentials(
+        account_id, license_key = app._resolve_maxmind_credentials(
             "ui-account",
             "ui-license",
         )
@@ -361,7 +362,7 @@ def test_resolve_maxmind_install_credentials_prefers_ui_values(monkeypatch, tmp_
         app.close()
 
 
-def test_resolve_maxmind_install_credentials_falls_back_to_stored_values(
+def test_resolve_maxmind_credentials_falls_back_to_stored_values(
     monkeypatch, tmp_path: Path
 ) -> None:
     """Blank UI MaxMind fields fall back to stored keyring values."""
@@ -373,7 +374,7 @@ def test_resolve_maxmind_install_credentials_falls_back_to_stored_values(
             lambda: ("stored-account", "stored-license"),
         )
 
-        account_id, license_key = app._resolve_maxmind_install_credentials("", "")
+        account_id, license_key = app._resolve_maxmind_credentials("", "")
 
         assert account_id == "stored-account"
         assert license_key == "stored-license"
@@ -403,41 +404,45 @@ def test_install_maxmind_requires_credentials(monkeypatch, tmp_path: Path) -> No
         app.close()
 
 
-def test_install_maxmind_rejects_invalid_credentials(
+@pytest.mark.parametrize(
+    ("validation_error", "expected_error"),
+    [
+        (InvalidCredentialsError("Invalid MaxMind credentials"), "credentials_invalid"),
+        (ValueError("Unable to contact MaxMind."), "credentials_check_failed"),
+    ],
+)
+def test_install_maxmind_keeps_stored_credentials_when_validation_fails(
     monkeypatch,
     tmp_path: Path,
+    fake_keyring: _FakeKeyring,
+    validation_error: ValueError,
+    expected_error: str,
 ) -> None:
-    """Install returns the validator error when credentials are invalid."""
+    """Report rejected and unverifiable credentials apart and keep the stored credentials."""
+    fake_keyring.set_password("tapmap_geolite2", "account_id", "stored-account")
+    fake_keyring.set_password("tapmap_geolite2", "license_key", "stored-license")
+
+    def _raise_validation_error(_account_id: str, _license_key: str) -> None:
+        """Fail validation with the parametrized error."""
+        raise validation_error
+
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        monkeypatch.setattr(
-            app.geodb.maxmind,
-            "stored_credentials",
-            lambda: ("", ""),
-        )
-
-        def _raise_invalid(
-            _account_id: str,
-            _license_key: str,
-        ) -> None:
-            raise ValueError("Invalid MaxMind credentials")
-
-        monkeypatch.setattr(
-            app.geodb.maxmind,
-            "validate_credentials",
-            _raise_invalid,
-        )
+        monkeypatch.setattr(app.geodb.maxmind, "validate_credentials", _raise_validation_error)
 
         response = app._handle_geo_install_maxmind(
             "bad-account",
             "bad-license",
         )
 
-        assert response["error"] == "credentials_invalid"
-        assert response["message"] == "Invalid MaxMind credentials"
+        assert response["error"] == expected_error
+        assert response["message"] == str(validation_error)
+        assert app.geodb.maxmind.stored_credentials() == ("stored-account", "stored-license")
+        assert app._has_maxmind_credentials is True
 
     finally:
         app.close()
+
 
 def test_startup_geodb_modal_should_close_when_recheck_enables_geoinfo(
     tmp_path: Path,

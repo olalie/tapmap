@@ -45,6 +45,7 @@ from werkzeug.serving import make_server
 
 from tapmap import __version__
 from tapmap.geodb import GeoDbService
+from tapmap.geodb.maxmind import InvalidCredentialsError
 from tapmap.geodb.runner import GeoDbAction, GeoDbRunner
 from tapmap.geodb.service import ActivatePair, GeoDbPair, GeoDbResponse
 from tapmap.history_backup import backup_corrupt_file
@@ -202,6 +203,8 @@ class TapMap:
         )
         self.geodb = GeoDbService(self.runtime)
         self.geodb_runner = GeoDbRunner()
+        # Cached: rendering the GeoDB modal never reads the keyring.
+        self._has_maxmind_credentials = self._stored_maxmind_credentials_exist()
 
         self.model = Model(
             netinfo=NetInfo(),
@@ -331,6 +334,7 @@ class TapMap:
                 self.modal_text.geodb_management(
                     status=geo_status,
                     runtime_provider=self.model.geoinfo.provider,
+                    has_maxmind_credentials=self._has_maxmind_credentials,
                     geo_data_dir=geo_path,
                     is_docker=self.runtime.is_docker,
                 )
@@ -532,30 +536,49 @@ class TapMap:
         """Install DB-IP Lite or switch to it."""
         return self._run_geodb_pair_operation(lambda activate: self.geodb.install("dbip", activate))
 
-    def _resolve_maxmind_install_credentials(
+    def _resolve_maxmind_credentials(
         self,
         account_id: Any,
         license_key: Any,
     ) -> tuple[str, str]:
-        """Resolve MaxMind credentials using UI values first, then stored values."""
+        """Resolve MaxMind credentials, preferring entered values over stored values."""
         ui_account_id = account_id.strip() if isinstance(account_id, str) else ""
         ui_license_key = license_key.strip() if isinstance(license_key, str) else ""
+        if ui_account_id and ui_license_key:
+            return ui_account_id, ui_license_key
 
         stored_account_id, stored_license_key = self.geodb.maxmind.stored_credentials()
         resolved_account_id = ui_account_id or (stored_account_id or "")
         resolved_license_key = ui_license_key or (stored_license_key or "")
         return resolved_account_id, resolved_license_key
 
-    def _handle_geo_install_maxmind(
+    def _stored_maxmind_credentials_exist(self) -> bool:
+        """Return True when complete MaxMind credentials are stored; False when unreadable."""
+        try:
+            return self.geodb.maxmind.credentials_exist()
+        except Exception:
+            # No keyring backend on some Linux desktops; TapMap must still start.
+            self.logger.warning("Unable to read stored MaxMind credentials", exc_info=True)
+            return False
+
+    def _validate_and_store_maxmind_credentials(
         self,
         account_id: Any,
         license_key: Any,
-    ) -> GeoDbResponse:
-        """Validate and store MaxMind credentials, then install MaxMind GeoLite2 or switch to it."""
-        account_id_text, license_key_text = self._resolve_maxmind_install_credentials(
-            account_id,
-            license_key,
-        )
+    ) -> GeoDbResponse | None:
+        """Validate and store MaxMind credentials; return an error response on failure."""
+        try:
+            account_id_text, license_key_text = self._resolve_maxmind_credentials(
+                account_id,
+                license_key,
+            )
+
+        except Exception:
+            self.logger.exception("Unable to read stored MaxMind credentials")
+            status = self.geodb.local_status()
+            status["message"] = "Unable to read stored MaxMind credentials"
+            status["error"] = "credential_read_failed"
+            return status
 
         try:
             self.geodb.maxmind.validate_credentials(
@@ -563,10 +586,16 @@ class TapMap:
                 license_key_text,
             )
 
-        except ValueError as exc:
+        except InvalidCredentialsError as exc:
             status = self.geodb.local_status()
             status["message"] = str(exc)
             status["error"] = "credentials_invalid"
+            return status
+
+        except ValueError as exc:
+            status = self.geodb.local_status()
+            status["message"] = str(exc)
+            status["error"] = "credentials_check_failed"
             return status
 
         try:
@@ -582,12 +611,36 @@ class TapMap:
             status["error"] = "credential_store_failed"
             return status
 
+        self._has_maxmind_credentials = True
+        return None
+
+    def _handle_geo_install_maxmind(
+        self,
+        account_id: Any,
+        license_key: Any,
+    ) -> GeoDbResponse:
+        """Validate and store MaxMind credentials, then install MaxMind GeoLite2 or switch to it."""
+        error_status = self._validate_and_store_maxmind_credentials(account_id, license_key)
+        if error_status is not None:
+            return error_status
+
         return self._run_geodb_pair_operation(
             lambda activate: self.geodb.install("maxmind", activate)
         )
 
-    def _handle_geo_update(self) -> GeoDbResponse:
-        """Update the disk-selected provider's databases."""
+    def _handle_geo_update(self, account_id: Any, license_key: Any) -> GeoDbResponse:
+        """Update the disk-selected provider's databases.
+
+        With MaxMind open and credentials entered, validate and store them first.
+        """
+        has_entered_credentials = any(
+            isinstance(value, str) and value.strip() for value in (account_id, license_key)
+        )
+        if self.model.geoinfo.provider == "maxmind" and has_entered_credentials:
+            error_status = self._validate_and_store_maxmind_credentials(account_id, license_key)
+            if error_status is not None:
+                return error_status
+
         return self._run_geodb_pair_operation(self.geodb.update)
 
     def _handle_geo_recheck(self) -> GeoDbResponse:
@@ -947,6 +1000,7 @@ class TapMap:
             self.modal_text.geodb_management(
                 status=self.geodb.local_status(),
                 runtime_provider=self.model.geoinfo.provider,
+                has_maxmind_credentials=self._has_maxmind_credentials,
                 geo_data_dir=geo_data_dir,
                 is_docker=self.runtime.is_docker,
                 geodb_event=state.get("event"),
@@ -1254,7 +1308,9 @@ class TapMap:
                 if not update_clicks:
                     raise PreventUpdate
 
-                return self._start_geodb_operation("update", self._handle_geo_update)
+                return self._start_geodb_operation(
+                    "update", lambda: self._handle_geo_update(account_id, license_key)
+                )
 
             if trigger == "btn_check_databases":
                 if not check_clicks:

@@ -8,5 +8,15 @@ lightweight stub is sufficient to allow collection and import to succeed.
 import sys
 from unittest.mock import MagicMock
 
+import keyring
+import pytest
+
 if "pycountry" not in sys.modules:
     sys.modules["pycountry"] = MagicMock()
+
+
+@pytest.fixture(autouse=True)
+def _empty_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report no stored passwords instead of reading the real keyring."""
+    # TapMap reads stored MaxMind credentials on construction.
+    monkeypatch.setattr(keyring, "get_password", lambda _service, _key: None)

@@ -19,6 +19,10 @@ import requests
 from .mmdb import ASN_TYPE, CITY_TYPE, read_build_epoch
 
 
+class InvalidCredentialsError(ValueError):
+    """MaxMind credentials are incomplete or rejected by MaxMind."""
+
+
 class MaxMindProvider:
     """Handle MaxMind provider-specific operations."""
 
@@ -38,6 +42,7 @@ class MaxMindProvider:
         data_dir: Path,
         is_docker: bool = False,
     ) -> None:
+        """Use data_dir for databases and, in Docker, the credential file."""
         self.data_dir = Path(data_dir)
         self.is_docker = is_docker
 
@@ -203,9 +208,14 @@ class MaxMindProvider:
         )
 
     def validate_credentials(self, account_id: str, license_key: str) -> None:
-        """Validate MaxMind credentials."""
+        """Validate MaxMind credentials with one HEAD request.
+
+        Raises:
+            InvalidCredentialsError: Credentials are incomplete or rejected (HTTP 401).
+            ValueError: MaxMind cannot be reached or reports another failure.
+        """
         if not account_id or not license_key:
-            raise ValueError("Account ID and license key are required")
+            raise InvalidCredentialsError("Account ID and license key are required")
 
         url = self._download_url(self.CITY_DOWNLOAD_NAME, license_key)
 
@@ -222,7 +232,7 @@ class MaxMindProvider:
             status = exc.response.status_code if exc.response is not None else None
 
             if status == 401:
-                raise ValueError("Invalid MaxMind credentials.") from None
+                raise InvalidCredentialsError("Invalid MaxMind credentials.") from None
 
             if status == 429:
                 raise ValueError(
@@ -241,7 +251,8 @@ class MaxMindProvider:
         """Return the remote release date (YYYY-MM-DD) of one MaxMind edition.
 
         Raises:
-            RuntimeError: The request fails or the response names no release date.
+            InvalidCredentialsError: MaxMind rejects the stored credentials (HTTP 401).
+            RuntimeError: The request fails otherwise, or the response names no release date.
         """
         account_id, license_key = self.load_credentials()
         url = self._download_url(edition_id, license_key)
@@ -254,7 +265,9 @@ class MaxMindProvider:
                 allow_redirects=True,
             )
             response.raise_for_status()
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            if exc.response is not None and exc.response.status_code == 401:
+                raise InvalidCredentialsError("Invalid MaxMind credentials.") from None
             raise RuntimeError("Unable to fetch MaxMind remote version") from None
 
         # The file name date matches the local build date (e.g. GeoLite2-City_20261204.tar.gz).

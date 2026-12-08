@@ -15,6 +15,8 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import dash
+import keyring
+import keyring.errors
 import pytest
 from dash import html
 from dash._callback_context import context_value
@@ -22,6 +24,7 @@ from dash._utils import AttributeDict
 
 from tapmap import app as app_module
 from tapmap.app import APP_META, TapMap
+from tapmap.geodb.maxmind import InvalidCredentialsError
 from tapmap.geodb.service import ActivatePair, GeoDbPair, GeoDbResponse
 from tapmap.lifecycle import start_poller_thread
 from tapmap.model.appinfo import ApplicationMetadata, VerificationStatus
@@ -651,6 +654,114 @@ def test_recheck_without_a_valid_pair_reports_no_error(tmp_path: Path) -> None:
         app.close()
 
 
+@pytest.mark.parametrize(
+    ("validation_error", "expected_error"),
+    [
+        pytest.param(None, None, id="accepted"),
+        pytest.param(InvalidCredentialsError("rejected"), "credentials_invalid", id="rejected"),
+    ],
+)
+def test_maxmind_update_validates_and_stores_entered_credentials_first(
+    tmp_path: Path, validation_error: Exception | None, expected_error: str | None
+) -> None:
+    """Store accepted credentials, then update; stop at rejected credentials without storing."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        app.geodb.maxmind = MagicMock()
+        app.geodb.maxmind.validate_credentials.side_effect = validation_error
+        app.geodb.local_status = MagicMock(return_value={})
+        app.geodb.update = MagicMock(return_value={"error": None})
+
+        response = app._handle_geo_update("account", "license")
+
+        is_accepted = validation_error is None
+        assert response["error"] == expected_error
+        assert app.geodb.maxmind.register_credentials.called is is_accepted
+        assert app._has_maxmind_credentials is is_accepted
+        assert app.geodb.update.called is is_accepted
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("provider", "fields"),
+    [
+        pytest.param("maxmind", ("", ""), id="maxmind-without-entered-credentials"),
+        pytest.param("dbip", ("account", "license"), id="dbip"),
+    ],
+)
+def test_update_without_maxmind_credentials_to_apply_skips_validation(
+    tmp_path: Path, provider: str, fields: tuple[str, str]
+) -> None:
+    """Update without validating or storing credentials when none apply."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider=provider)
+        app.geodb.maxmind = MagicMock()
+        app.geodb.update = MagicMock(return_value={"error": None})
+
+        response = app._handle_geo_update(*fields)
+
+        assert response["error"] is None
+        app.geodb.maxmind.validate_credentials.assert_not_called()
+        app.geodb.maxmind.register_credentials.assert_not_called()
+        app.geodb.update.assert_called_once()
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected_error"),
+    [
+        pytest.param(("account", "license"), None, id="entered"),
+        pytest.param(("", ""), "credential_read_failed", id="empty-fields"),
+    ],
+)
+def test_install_maxmind_reads_stored_credentials_only_for_empty_fields(
+    tmp_path: Path, fields: tuple[str, str], expected_error: str | None
+) -> None:
+    """Use entered credentials without the keyring; report an unreadable keyring clearly."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        maxmind = MagicMock()
+        maxmind.stored_credentials.side_effect = keyring.errors.NoKeyringError("no backend")
+        app.geodb.maxmind = maxmind
+        app.geodb.install = MagicMock(return_value={"error": None})
+
+        response = app._handle_geo_install_maxmind(*fields)
+
+        assert response["error"] == expected_error
+    finally:
+        app.close()
+
+
+def test_geodb_modal_renders_without_reading_an_unavailable_keyring(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Start without a keyring backend; render the fields directly, without keyring reads."""
+    keyring_reads: list[str] = []
+
+    def unavailable_keyring(_service: str, key: str) -> str | None:
+        """Record the read and fail like a system without a keyring backend."""
+        keyring_reads.append(key)
+        raise keyring.errors.NoKeyringError("no backend")
+
+    monkeypatch.setattr(keyring, "get_password", unavailable_keyring)
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        keyring_reads.clear()
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None), modal_state)
+
+        assert keyring_reads == []
+        assert not any(isinstance(c, html.Details) for c in _walk_components(children))
+        assert _find_by_id(children, "input_maxmind_account_id") is not None
+    finally:
+        app.close()
+
+
 _TICK = {"prop_id": "tick_model.n_intervals", "value": 1}
 
 
@@ -1090,6 +1201,8 @@ def test_render_geodb_status_shows_progress_and_disables_operations_while_runnin
         assert _find_by_id(children, "geodb-status-text").children == "Installing DB-IP Lite…"
         for button_id in ("btn_install_dbip", "btn_install_maxmind", "btn_check_databases"):
             assert _find_by_id(children, button_id).disabled is True
+        install_button = _find_by_id(children, "btn_install_dbip")
+        assert getattr(install_button, "data-progress") == "Installing DB-IP Lite…"
     finally:
         app.close()
 
@@ -1128,6 +1241,49 @@ def test_render_geodb_status_shows_switch_progress(tmp_path: Path) -> None:
         switch_button = _find_by_id(children, "btn_install_dbip")
         assert switch_button.children == "Switch to DB-IP Lite"
         assert switch_button.disabled is True
+        assert getattr(switch_button, "data-progress") == "Switching to DB-IP Lite…"
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("has_credentials", "error", "expected_open"),
+    [
+        pytest.param(False, None, None, id="no-stored-credentials"),
+        pytest.param(True, None, False, id="stored-credentials"),
+        pytest.param(True, "credentials_invalid", True, id="rejected-credentials"),
+    ],
+)
+def test_render_geodb_status_places_maxmind_credentials(
+    tmp_path: Path, has_credentials: bool, error: str | None, expected_open: bool | None
+) -> None:
+    """Show empty fields directly, or behind Change credentials opened after a rejection."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        app._has_maxmind_credentials = has_credentials
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+        rejection = {
+            "action": "update",
+            "response": {
+                **_ACTIVE_MAXMIND_STATUS,
+                "message": "Invalid MaxMind credentials.",
+                "error": error,
+                "checked_at": "2026-01-01T00:00:05",
+            },
+        }
+
+        children = app._render_geodb_status(_geodb_state(rejection if error else None), modal_state)
+
+        sections = [c for c in _walk_components(children) if isinstance(c, html.Details)]
+        assert [section.open for section in sections] == (
+            [] if expected_open is None else [expected_open]
+        )
+        license_key = _find_by_id(children, "input_maxmind_license_key")
+        assert license_key.type == "password"
+        assert license_key.value == ""
+        assert "Click Update databases to apply new credentials." in repr(children)
     finally:
         app.close()
 

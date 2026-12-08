@@ -3,10 +3,13 @@
 from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
+from keyring.errors import NoKeyringError
 
 from tapmap.geodb import GeoDbService, mmdb
+from tapmap.geodb.maxmind import InvalidCredentialsError
 from tapmap.geodb.service import PROVIDER_NAMES, GeoDbPair
 
 MAXMIND_TYPES = {"GeoLite2-City.mmdb": "GeoLite2-City", "GeoLite2-ASN.mmdb": "GeoLite2-ASN"}
@@ -279,6 +282,39 @@ def test_partially_placed_update_keeps_the_provider(monkeypatch, tmp_path: Path)
     assert (tmp_path / "DBIP-City.mmdb").read_bytes() == b"new"
     assert (tmp_path / "DBIP-ASN.mmdb").read_bytes() == b"old"
     assert service.local_status()["provider"] == "dbip"
+
+
+@pytest.mark.parametrize(
+    ("failing_method", "error", "expected_error"),
+    [
+        pytest.param(
+            "credentials_exist",
+            NoKeyringError("no backend"),
+            "credential_read_failed",
+            id="unreadable-keyring",
+        ),
+        pytest.param(
+            "fetch_remote_version",
+            InvalidCredentialsError("Invalid MaxMind credentials."),
+            "credentials_invalid",
+            id="rejected-credentials",
+        ),
+    ],
+)
+def test_maxmind_update_reports_credential_failures(
+    monkeypatch, tmp_path: Path, failing_method: str, error: Exception, expected_error: str
+) -> None:
+    """Report an unreadable keyring and credentials rejected by the version check."""
+    _use_fake_databases(monkeypatch)
+    _write_files(tmp_path, MAXMIND_TYPES)
+    service = GeoDbService(SimpleNamespace(geo_data_dir=tmp_path, is_docker=False))
+    monkeypatch.setattr(service.maxmind, "credentials_exist", lambda: True)
+    monkeypatch.setattr(service.maxmind, failing_method, MagicMock(side_effect=error))
+
+    response = service.update(lambda _pair: None)
+
+    assert response["error"] == expected_error
+    assert response["update_available"] == "unknown"
 
 
 @pytest.mark.parametrize(

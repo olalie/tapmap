@@ -186,6 +186,7 @@ def test_geodb_management_maxmind_links_open_maxmind_pages() -> None:
     result = _builder().geodb_management(
         status={"provider": "none"},
         runtime_provider="none",
+        has_maxmind_credentials=False,
         geo_data_dir="/data/geo",
         is_docker=False,
     )
@@ -199,6 +200,24 @@ def test_geodb_management_maxmind_links_open_maxmind_pages() -> None:
         "href='https://www.maxmind.com/en/accounts/current/license-key', "
         "rel='noopener noreferrer', target='_blank'"
     ) in rendered
+
+
+def test_geodb_management_presents_dbip_first_with_account_requirements() -> None:
+    """Without a provider, offer DB-IP Lite before MaxMind GeoLite2 with factual account texts."""
+    rendered = repr(
+        _builder().geodb_management(
+            status={"provider": "none"},
+            runtime_provider="none",
+            has_maxmind_credentials=False,
+            geo_data_dir="/data/geo",
+            is_docker=False,
+        )
+    )
+
+    assert rendered.index("btn_install_dbip") < rendered.index("btn_install_maxmind")
+    assert "No account required" in rendered
+    assert "Requires a free MaxMind account" in rendered
+    assert "Recommended" not in rendered
 
 
 # Displayed values rendered from the service point view

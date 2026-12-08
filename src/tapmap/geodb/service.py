@@ -17,7 +17,7 @@ from typing import Any, Literal, TypedDict
 from tapmap.runtime import RuntimeContext
 
 from .dbip import DbIpProvider
-from .maxmind import MaxMindProvider
+from .maxmind import InvalidCredentialsError, MaxMindProvider
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ class GeoDbService:
     """
 
     def __init__(self, runtime: RuntimeContext) -> None:
+        """Create the provider handlers for the runtime's GeoIP data directory."""
         self.runtime = runtime
         self.data_dir = runtime.geo_data_dir
         self.maxmind = MaxMindProvider(
@@ -341,19 +342,35 @@ class GeoDbService:
             status["error"] = "local_version_missing"
             return status
 
-        if provider == "maxmind" and not self.maxmind.credentials_exist():
-            status["message"] = (
-                "Configure MaxMind Account ID and License Key before updating databases"
-            )
-            status["error"] = "credentials_missing"
-            status["update_available"] = "unknown"
-            return status
+        if provider == "maxmind":
+            try:
+                has_credentials = self.maxmind.credentials_exist()
+            except Exception:
+                logger.exception("Unable to read stored MaxMind credentials")
+                status["message"] = "Unable to read stored MaxMind credentials"
+                status["error"] = "credential_read_failed"
+                status["update_available"] = "unknown"
+                return status
+
+            if not has_credentials:
+                status["message"] = (
+                    "Configure MaxMind Account ID and License Key before updating databases"
+                )
+                status["error"] = "credentials_missing"
+                status["update_available"] = "unknown"
+                return status
 
         try:
             if provider == "maxmind":
                 remote_version = self.maxmind.fetch_remote_version()
             else:
                 remote_version = self.dbip.fetch_remote_version()
+        except InvalidCredentialsError as exc:
+            status["message"] = str(exc)
+            status["error"] = "credentials_invalid"
+            status["update_available"] = "unknown"
+            return status
+
         except ValueError as exc:
             status["message"] = str(exc)
             status["error"] = "credentials_missing"
