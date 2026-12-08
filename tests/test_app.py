@@ -127,15 +127,22 @@ def _unmapped_candidate(**overrides: object) -> dict[str, object]:
 
 
 def test_handle_clear_cache_clears_both_connection_and_unmapped_state() -> None:
-    """Clear cache empties both ConnectionState and UnmappedState, not just the mapped one."""
+    """Clear cache empties both caches and publishes zero CACHE counters."""
     app = _bare_app()
     app.connection_state.merge([_mapped_candidate()])
     app.unmapped_state.merge([_unmapped_candidate()])
+    status_cache = StatusCache()
+    status_cache.update(
+        [{"ip": "127.0.0.1", "port": 8000, "proto": "tcp", "service_scope": "LOCAL"}],
+        mapped_cache=app.connection_state.cache,
+        unmapped_cache=app.unmapped_state.cache,
+    )
 
-    app._handle_clear_cache(StatusCache(), False)
+    _snapshot, counts, *_ = app._handle_clear_cache(status_cache, False)
 
     assert app.connection_state.cache == {}
     assert app.unmapped_state.cache == {}
+    assert counts == {"sock": 0, "serv": 0, "map": 0, "unm": 0, "loc": 0}
 
 
 # --- Deferred AppInfo verification ---

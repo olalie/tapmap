@@ -1,41 +1,16 @@
 """Test status line rendering."""
 
-import pytest
-
 from tapmap.state import status_line
 
-
-class DummyStatusCache:
-    """Provide a minimal status cache stub."""
-
-    def __init__(self, chain: str) -> None:
-        """Store the formatted cache chain."""
-        self._chain = chain
-
-    def format_chain(self) -> str:
-        """Return the formatted cache chain."""
-        return self._chain
+_COUNTS = {"sock": 3, "serv": 2, "map": 1, "unm": 0, "loc": 1}
+_CACHE_TEXT = "SOCK 3 SERV 2 MAP 1 UNM 0 LOC 1"
 
 
-@pytest.fixture
-def cache_chain_stub(monkeypatch) -> str:
-    """Stub StatusCache.from_store with a deterministic cache chain."""
-    chain = "SOCK 0 SERV 0 MAP 0 UNM 0 LOC 0"
-
-    monkeypatch.setattr(
-        status_line.StatusCache,
-        "from_store",
-        lambda data: DummyStatusCache(chain),
-    )
-
-    return chain
-
-
-def test_render_status_text_returns_flash_message_when_present(cache_chain_stub: str) -> None:
+def test_render_status_text_returns_flash_message_when_present() -> None:
     """Return the flash message when present."""
     result = status_line.render_status_text(
         snapshot=None,
-        status_cache_data=None,
+        status_cache_data=_COUNTS,
         status_flash={"message": "Clearing cache..."},
         myloc_label="Oslo",
         to_int=int,
@@ -44,13 +19,11 @@ def test_render_status_text_returns_flash_message_when_present(cache_chain_stub:
     assert result == "Clearing cache..."
 
 
-def test_render_status_text_returns_wait_status_when_snapshot_is_missing(
-    cache_chain_stub: str,
-) -> None:
+def test_render_status_text_returns_wait_status_when_snapshot_is_missing() -> None:
     """Return WAIT status when snapshot is missing."""
     result = status_line.render_status_text(
         snapshot=None,
-        status_cache_data=None,
+        status_cache_data=_COUNTS,
         status_flash=None,
         myloc_label="Oslo",
         to_int=int,
@@ -59,17 +32,17 @@ def test_render_status_text_returns_wait_status_when_snapshot_is_missing(
     assert result == (
         "STATUS: WAIT | "
         "LIVE: TCP 0 EST 0 LST 0 UDP R 0 B 0 | "
-        f"CACHE: {cache_chain_stub} | "
+        f"CACHE: {_CACHE_TEXT} | "
         "UPDATED: --:--:-- | "
         "MYLOC: Oslo"
     )
 
 
-def test_render_status_text_returns_error_status(cache_chain_stub: str) -> None:
+def test_render_status_text_returns_error_status() -> None:
     """Return ERROR status when snapshot has error."""
     result = status_line.render_status_text(
         snapshot={"error": "boom"},
-        status_cache_data=None,
+        status_cache_data=_COUNTS,
         status_flash=None,
         myloc_label="Oslo",
         to_int=int,
@@ -78,15 +51,13 @@ def test_render_status_text_returns_error_status(cache_chain_stub: str) -> None:
     assert result == (
         "STATUS: ERROR | "
         "LIVE: TCP 0 EST 0 LST 0 UDP R 0 B 0 | "
-        f"CACHE: {cache_chain_stub} | "
+        f"CACHE: {_CACHE_TEXT} | "
         "UPDATED: --:--:-- | "
         "MYLOC: Oslo"
     )
 
 
-def test_render_status_text_returns_ok_status_when_snapshot_has_no_error(
-    cache_chain_stub: str,
-) -> None:
+def test_render_status_text_returns_ok_status_when_snapshot_has_no_error() -> None:
     """Return OK status when snapshot has no error."""
     snapshot = {
         "stats": {
@@ -101,7 +72,7 @@ def test_render_status_text_returns_ok_status_when_snapshot_has_no_error(
 
     result = status_line.render_status_text(
         snapshot=snapshot,
-        status_cache_data=None,
+        status_cache_data=_COUNTS,
         status_flash=None,
         myloc_label="Oslo",
         to_int=int,
@@ -110,14 +81,13 @@ def test_render_status_text_returns_ok_status_when_snapshot_has_no_error(
     assert result == (
         "STATUS: OK | "
         "LIVE: TCP 10 EST 4 LST 2 UDP R 3 B 1 | "
-        f"CACHE: {cache_chain_stub} | "
+        f"CACHE: {_CACHE_TEXT} | "
         "UPDATED: 10:15:30 | "
         "MYLOC: Oslo"
     )
 
-def test_render_status_text_uses_default_updated_when_stats_updated_is_missing(
-    cache_chain_stub: str,
-) -> None:
+
+def test_render_status_text_uses_default_updated_when_stats_updated_is_missing() -> None:
     """Keep the default updated value when stats.updated is missing."""
     snapshot = {
         "stats": {
@@ -131,7 +101,7 @@ def test_render_status_text_uses_default_updated_when_stats_updated_is_missing(
 
     result = status_line.render_status_text(
         snapshot=snapshot,
-        status_cache_data=None,
+        status_cache_data=_COUNTS,
         status_flash=None,
         myloc_label="Oslo",
         to_int=int,
@@ -140,7 +110,7 @@ def test_render_status_text_uses_default_updated_when_stats_updated_is_missing(
     assert result == (
         "STATUS: OK | "
         "LIVE: TCP 1 EST 1 LST 0 UDP R 0 B 0 | "
-        f"CACHE: {cache_chain_stub} | "
+        f"CACHE: {_CACHE_TEXT} | "
         "UPDATED: --:--:-- | "
         "MYLOC: Oslo"
     )

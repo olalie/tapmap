@@ -86,7 +86,7 @@ from tapmap.state.poll import (
 )
 from tapmap.state.significance import SignificanceHistory
 from tapmap.state.significant_connections import SignificantConnections
-from tapmap.state.status_cache import StatusCache
+from tapmap.state.status_cache import StatusCache, StatusCounts
 from tapmap.state.status_line import render_status_text
 from tapmap.state.unmapped_state import UnmappedState
 from tapmap.ui.daily_activity_report_view import render_daily_activity_report
@@ -190,7 +190,7 @@ class TapMap:
         self.unmapped_state = UnmappedState(
             cache_retention_min=self.runtime.cache_retention_min
         )
-        self._status_cache = StatusCache()
+        self._status_cache = StatusCache(cache_retention_min=self.runtime.cache_retention_min)
         # Technical details setting the current ui_view was built with, so a
         # setting change can trigger an immediate rebuild instead of waiting for
         # the next poll.
@@ -343,7 +343,7 @@ class TapMap:
             start_fig=self.ui.create_figure(([], self.my_location)),
             graph_config=self.graph_config,
             poll_interval_ms=POLL_INTERVAL_MS,
-            status_cache_store=StatusCache().to_store(),
+            status_cache_store=StatusCounts(sock=0, serv=0, map=0, unm=0, loc=0),
             initial_modal_state=initial_modal_state,
             initial_geodb_state=geodb_state,
             initial_modal_open=initial_modal_open,
@@ -687,13 +687,14 @@ class TapMap:
     def _handle_clear_cache(
         self, status_cache: StatusCache, technical_details_enabled: bool
     ) -> tuple[Any, Any, Any, Any, Any]:
-        """Reset connection and unmapped state without observing the monitored system."""
+        """Reset the caches and CACHE counters without observing the monitored system."""
         status_cache.clear()
         cache = self.connection_state.clear()
         self.unmapped_state.clear()
         view = self.view_builder.build_view_from_cache(cache, technical_details_enabled)
         flash = self._flash("Clearing cache...", self.MIN_FLASH_S)
-        return no_update, status_cache.to_store(), view, flash, no_update
+        counts = status_cache.counts(mapped_cache=cache, unmapped_cache=self.unmapped_state.cache)
+        return no_update, counts, view, flash, no_update
 
     def poll_once(self) -> None:
         """Observe connections once, update shared state, and publish the completed poll.
@@ -737,7 +738,11 @@ class TapMap:
         insights_data, notifiable_events = self.connection_analyzer.analyze(items)
         notifiable_copies = [dict(event) for event in notifiable_events]
         self._refresh_pending_app_verifications()
-        self._status_cache.update(items)
+        self._status_cache.update(
+            items,
+            mapped_cache=self.connection_state.cache,
+            unmapped_cache=self.unmapped_state.cache,
+        )
 
         self._latest_snapshot = snap
         self._latest_insights = insights_data
@@ -759,7 +764,13 @@ class TapMap:
             self.connection_state.cache, technical_details_enabled
         )
         insights_data = self._latest_insights if self._latest_insights is not None else no_update
-        return snapshot, self._status_cache.to_store(), view, insights_data
+        return snapshot, self._status_counts(), view, insights_data
+
+    def _status_counts(self) -> StatusCounts:
+        """Return the CACHE counters for the current caches. Caller holds _state_lock."""
+        return self._status_cache.counts(
+            mapped_cache=self.connection_state.cache, unmapped_cache=self.unmapped_state.cache
+        )
 
     def _refresh_pending_app_verifications(self) -> None:
         """Backfill completed AppInfo verification results without starting new AppInfo work."""
@@ -1395,8 +1406,8 @@ class TapMap:
             filename = f"tapmap-cache-{now.strftime('%Y-%m-%d_%H-%M-%S')}.txt"
             header = f"TapMap Cache Export\nGenerated: {now.strftime('%Y-%m-%d %H:%M:%S')}"
             with self._state_lock:
-                text = self._status_cache.format_ui_cache_text(
-                    self.connection_state.cache, header=header
+                text = StatusCache.format_ui_cache_text(
+                    self.connection_state.cache, self._status_counts(), header=header
                 )
             return dcc.send_string(text, filename)
 
