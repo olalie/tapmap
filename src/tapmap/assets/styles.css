@@ -814,7 +814,9 @@ summary.mx-acc-header:hover {
 /* Links */
 
 .modal-body a,
-.modal-body a:visited {
+.modal-body a:visited,
+.status-bar a,
+.status-bar a:visited {
   color: rgba(0, 255, 102, 0.92);
   text-decoration: underline;
   text-decoration-color: rgba(0, 255, 102, 0.55);
@@ -822,7 +824,9 @@ summary.mx-acc-header:hover {
 }
 
 .modal-body a:hover,
-.modal-body a:active {
+.modal-body a:active,
+.status-bar a:hover,
+.status-bar a:active {
   color: #66ff99;
   text-decoration-color: rgba(0, 255, 102, 0.95);
 }
@@ -915,6 +919,10 @@ summary.mx-acc-header:hover {
   right: 0;
   bottom: 0;
   z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
   padding: 6px 10px;
   background: rgba(2, 6, 2, 0.92);
   border-top: 1px solid rgba(0, 170, 68, 0.85);
@@ -924,6 +932,10 @@ summary.mx-acc-header:hover {
   letter-spacing: 0.2px;
   opacity: 0.96;
   user-select: none;
+}
+
+.status-bar__geo {
+  margin-left: auto;
 }
 
 /* Insights Log viewer */

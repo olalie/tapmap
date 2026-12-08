@@ -1493,6 +1493,63 @@ def test_zoom_connections_still_clears_selected_country(tmp_path: Path) -> None:
         app.close()
 
 
+def _run_status_bar(app: TapMap, status_flash: dict[str, Any] | None = None) -> list[Any]:
+    """Run the status bar callback for a flash change and return its children."""
+    spec = _callback_by_outputs_and_input(
+        app, {("status_bar", "children")}, ("status_flash", "data")
+    )
+    counts = {"sock": 0, "serv": 0, "map": 0, "unm": 0, "loc": 0}
+    triggered = {"prop_id": "status_flash.data", "value": status_flash}
+    return _run_callback(spec, triggered, None, counts, status_flash)
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected_link"),
+    [
+        pytest.param("dbip", ("DB-IP", "https://db-ip.com"), id="dbip"),
+        pytest.param("maxmind", ("MaxMind", "https://www.maxmind.com"), id="maxmind"),
+        pytest.param("none", None, id="none"),
+    ],
+)
+def test_status_bar_shows_the_attribution_of_the_open_provider(
+    tmp_path: Path, provider: str, expected_link: tuple[str, str] | None
+) -> None:
+    """Show the open provider's attribution and link, or the hint without a provider."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider=provider)
+
+        _text, geo = _run_status_bar(app)
+
+        if expected_link is None:
+            assert geo.children == "No GeoIP database \u2013 press G"
+        else:
+            prefix, link = geo.children
+            assert prefix == "IP Geolocation by "
+            assert (link.children, link.href) == expected_link
+    finally:
+        app.close()
+
+
+def test_status_bar_attribution_follows_the_provider_and_stays_during_a_flash(
+    tmp_path: Path,
+) -> None:
+    """Keep the attribution beside a flash message and switch it with the open provider."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="dbip")
+        text, geo = _run_status_bar(app, {"message": "Clearing cache..."})
+        assert text.children == "Clearing cache..."
+        assert geo.children[1].children == "DB-IP"
+
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        _text, geo = _run_status_bar(app)
+
+        assert geo.children[1].children == "MaxMind"
+    finally:
+        app.close()
+
+
 _STARTUP_MODAL = {"screen": TapMap.SCR_GEODB_MANAGEMENT, "t": "", "payload": {"is_startup": True}}
 _MANUAL_MODAL = {"screen": TapMap.SCR_GEODB_MANAGEMENT, "t": "", "payload": {}}
 

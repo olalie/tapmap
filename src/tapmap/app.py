@@ -92,7 +92,7 @@ from tapmap.state.unmapped_state import UnmappedState
 from tapmap.ui.daily_activity_report_view import render_daily_activity_report
 from tapmap.ui.insights_log_view import render_insights_log
 from tapmap.ui.insights_view import render_insights_entry_detail, render_insights_panel
-from tapmap.ui.layout_view import render_layout
+from tapmap.ui.layout_view import render_geo_attribution, render_layout
 from tapmap.ui.map_view import MapUI
 from tapmap.ui.modal_view import ModalTextBuilder
 from tapmap.ui.service_point_view import ServicePointViewBuilder
@@ -2027,16 +2027,18 @@ class TapMap:
         )
         def render_status(
             snapshot: Any,
-            status_cache_data: Any,
+            status_cache_data: StatusCounts,
             status_flash: Any,
-        ) -> str:
-            return render_status_text(
+        ) -> list[Any]:
+            """Render the status text, or a flash message, and the GeoIP attribution."""
+            text = render_status_text(
                 snapshot=snapshot,
                 status_cache_data=status_cache_data,
                 status_flash=status_flash,
                 myloc_label=self._myloc_label(),
                 to_int=self._to_int,
             )
+            return [html.Span(text), render_geo_attribution(self.model.geoinfo.provider)]
 
     def _register_insights_callbacks(self) -> None:
         @self.app.callback(

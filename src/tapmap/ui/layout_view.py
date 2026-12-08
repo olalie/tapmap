@@ -231,6 +231,26 @@ def render_layout(
     )
 
 
+_GEO_ATTRIBUTION = {
+    "dbip": ("DB-IP", "https://db-ip.com"),
+    "maxmind": ("MaxMind", "https://www.maxmind.com"),
+}
+
+
+def render_geo_attribution(provider: str) -> html.Span:
+    """Render attribution for the active GeoIP provider."""
+    if provider not in _GEO_ATTRIBUTION:
+        return html.Span("No GeoIP database \u2013 press G", className="status-bar__geo")
+    name, url = _GEO_ATTRIBUTION[provider]
+    return html.Span(
+        [
+            "IP Geolocation by ",
+            html.A(name, href=url, target="_blank", rel="noopener noreferrer"),
+        ],
+        className="status-bar__geo",
+    )
+
+
 def _menu_button(label: str, btn_id: str) -> html.Button:
     """Render a menu button."""
     return html.Button(
