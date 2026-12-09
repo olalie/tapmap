@@ -14,31 +14,35 @@ from pathlib import Path
 from typing import Final
 
 APP_NAME: Final[str] = "TapMap"
-README_VERSION: Final[int] = 1
+README_VERSION: Final[int] = 2
 
 README_TEXT: Final[str] = (
     f"TAPMAP_README_VERSION={README_VERSION}\n"
     "\n"
     "GeoIP databases used by TapMap.\n"
     "\n"
-    "Recommended: install databases from GeoIP Database Management in TapMap.\n"
+    "If this folder contains no valid database pair, TapMap installs DB-IP Lite at startup.\n"
+    "Use GeoIP Database Management in TapMap to install or update databases and to\n"
+    "switch providers.\n"
     "\n"
-    "Manual installation is also supported.\n"
+    "Manual installation is also supported. Copy both files of one provider into this\n"
+    "folder. If valid database pairs from both providers are present, TapMap uses\n"
+    "MaxMind GeoLite2.\n"
     "\n"
     "If running in Docker, this folder is mapped from the host to /data in the container.\n"
     "\n"
     "Supported providers:\n"
-    "\n"
-    "MaxMind GeoLite2\n"
-    "- GeoLite2-City.mmdb\n"
-    "- GeoLite2-ASN.mmdb\n"
-    "- https://dev.maxmind.com/geoip/geolite2-free-geolocation-data\n"
     "\n"
     "DB-IP Lite\n"
     "- DBIP-City.mmdb\n"
     "- DBIP-ASN.mmdb\n"
     "- DB-IP files must be renamed to the filenames above.\n"
     "- https://db-ip.com/db/lite.php\n"
+    "\n"
+    "MaxMind GeoLite2\n"
+    "- GeoLite2-City.mmdb\n"
+    "- GeoLite2-ASN.mmdb\n"
+    "- https://dev.maxmind.com/geoip/geolite2-free-geolocation-data\n"
 )
 
 

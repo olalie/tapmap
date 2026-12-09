@@ -162,7 +162,7 @@ TapMap's **Run TapMap automatically** feature already starts TapMap without open
 
 ## TAPMAP_CACHE_RETENTION_MIN
 
-Control how long inactive services remain visible on the map.
+Control how long inactive services remain on the map and in the Unmapped list.
 
 Default:
 
@@ -173,7 +173,7 @@ Default:
 Values:
 
 ```text
-0     Keep cached services until Clear cache is used.
+0     Keep cached services until Clear cache is used or TapMap is restarted.
 >0    Remove cached services not seen for the specified number of minutes.
 ```
 
@@ -183,9 +183,9 @@ Example:
 TAPMAP_CACHE_RETENTION_MIN=15 tapmap
 ```
 
-This setting affects only the map cache.
+This setting affects the map, the Unmapped list, Export cache, and the CACHE counters in the status line.
 
-It does not affect the current network snapshot, Open Ports, LAN/LOCAL Services, Unmapped Services, or the 30-day Insights history.
+It does not affect the current network snapshot, Open Ports, LAN/LOCAL Services, the 30-day Insights history, or Significant Connections.
 
 ## TAPMAP_NOTIFICATION_LEARNING_DAYS
 

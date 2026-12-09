@@ -113,7 +113,7 @@ The state layer contains deterministic application logic.
 
 Examples include:
 
-- Connection and Unmapped state (session-lifetime)
+- Connection and Unmapped state (session caches)
 - Insights processing
 - Significant Connections evaluation and history
 - Menu state
@@ -155,9 +155,19 @@ Responsibilities include:
 
 - Database installation
 - Database updates
+- Provider switching
 - Validation
 - Provider abstraction
 - Status reporting
+
+`GeoDbService` and `GeoInfo` share the work as follows:
+
+- Selection: `GeoDbService.selected_pair()` chooses the pair to use from the files on disk: one complete City and ASN pair of one provider, with MaxMind GeoLite2 first when both are valid. At startup and on Recheck, `app.py` opens the selected pair in `GeoInfo`, or closes the readers when there is none.
+- Activation: `GeoInfo.reload()` replaces the readers only after both files of the new pair have opened. If they cannot be opened, the previous readers stay open. The UI and the status line show the provider that `GeoInfo` has open.
+- Installation and switching: `GeoDbService.install()` reuses a valid pair of the target provider on disk, or downloads, validates and places a new one. It then calls an activation callback from `app.py`, so GeoDB does not import the model layer. The other provider's files are removed only after the activation has succeeded. Afterwards, `app.py` opens the selected pair again if it differs from the open readers, for example when the old files could not be removed.
+- Update: `GeoDbService.update()` compares the remote version with the local version of the selected pair. When a newer version exists, it downloads, validates and places the new files of the same provider and activates them through the same callback. Files of the other provider are not touched.
+
+`GeoDbRunner` runs one GeoDB operation at a time. Installations, switches and updates started from the web UI run on a short-lived background thread. Recheck and the initial installation run in the calling thread. The runner state reaches the browser through a small store.
 
 GeoDB is intentionally separated from the model layer.
 
@@ -169,9 +179,9 @@ This separation isolates provider-specific concerns such as downloads, credentia
 
 ## Lifecycle, Tray, and Autostart
 
-TapMap runs as a single desktop process with three application threads: the main thread owns the tray icon and application lifecycle, the local web server runs on one background thread, and a poller thread observes network connections. The tray/lifecycle code communicates with the rest of the application only through a narrow interface and never reaches into `Model` or state stores directly; the poller thread runs a polling function supplied by the application.
+TapMap runs as a single desktop process with three long-running application threads: the main thread owns the tray icon and application lifecycle, the local web server runs on one background thread, and a poller thread observes network connections. GeoDB operations started from the web UI run on short-lived background threads, and AppInfo runs platform verification on a worker pool. The tray/lifecycle code communicates with the rest of the application only through a narrow interface and never reaches into `Model` or state stores directly; the poller thread runs a polling function supplied by the application.
 
-The poller takes a snapshot every 5 seconds from startup until shutdown, independently of any browser session, including when TapMap starts with `--no-browser`. The web UI only renders the latest completed poll. Shared state is guarded by locks in `TapMap`: one for `Model` observation and GeoIP readers, one for analysis state, history, and the published poll result, and one that serializes history saves. On shutdown, TapMap stops the poller before the final history save, then releases the instance lock file and closes `Model` resources. If the poller does not stop in time, TapMap saves with bounded lock waits and keeps the lock file and `Model` resources until the process exits.
+When no valid GeoIP database pair exists at startup, the poller first attempts to install DB-IP Lite. Collection begins after the attempt, whether the installation succeeded or failed. The poller then takes a snapshot every 5 seconds until shutdown, independently of any browser session, including when TapMap starts with `--no-browser`. The web UI only renders the latest completed poll. Shared state is guarded by locks in `TapMap`: one for `Model` observation and GeoIP readers, one for analysis state, history, and the published poll result, and one that serializes history saves. On shutdown, TapMap stops the poller before the final history save, then releases the instance lock file and closes `Model` resources. If the poller does not stop in time, TapMap saves with bounded lock waits and keeps the lock file and `Model` resources until the process exits.
 
 All shutdown paths (tray Quit, the web UI Exit, process signals, and Docker container termination) go through the same coordinated shutdown sequence. Closing the browser tab does not stop TapMap; the browser and the TapMap process have independent lifetimes.
 
@@ -179,7 +189,7 @@ If a tray backend is unavailable, TapMap continues running without one; the web 
 
 Responsibilities:
 
-- `lifecycle.py` — shutdown request handling, the tray run loop, signal handlers, and the server and poller threads.
+- `lifecycle.py` — shutdown request handling, the tray run loop, signal handlers, and the server and poller threads, including a startup step that runs before the first poll.
 - `tray.py` — tray icon and menu construction (Open TapMap / Quit TapMap).
 - `autostart/` — per-platform login autostart integration.
 
@@ -247,7 +257,7 @@ ui_view            Unmapped Services
   Map
 ```
 
-ConnectionAnalyzer classifies each PUBLIC connection as mapped (usable GeoIP) or unmapped, and routes it into ConnectionState or UnmappedState accordingly. ConnectionState and UnmappedState accumulate observations for the lifetime of the application session.
+ConnectionAnalyzer classifies each PUBLIC connection as mapped (usable GeoIP) or unmapped, and routes it into ConnectionState or UnmappedState accordingly. ConnectionState and UnmappedState accumulate observations during the application session. When `TAPMAP_CACHE_RETENTION_MIN` is greater than zero, entries not seen within the retention period are removed. ConnectionState takes precedence: a service in ConnectionState is removed from UnmappedState.
 
 Open Ports and LAN/LOCAL Services are not accumulated. They are read directly from the current snapshot on each render and never pass through ConnectionAnalyzer or either session state store.
 
@@ -348,7 +358,7 @@ This state is transient and replaced during each polling cycle. The web UI recei
 
 Session-scoped state.
 
-Accumulates mapped PUBLIC connections (usable GeoIP) observed during the current application session, routed here by ConnectionAnalyzer.
+Accumulates mapped PUBLIC connections (usable GeoIP) observed during the current application session, routed here by ConnectionAnalyzer. Entries are keyed by remote IP and port and record every protocol observed. Entries not seen within the cache retention period, if one is set, are removed.
 
 Retained entries may be enriched with completed AppInfo verification results during subsequent polling, even when the corresponding connection is no longer present in the latest snapshot.
 
@@ -360,13 +370,23 @@ Cleared when the application exits or the user clears the cache.
 
 Session-scoped state.
 
-Accumulates PUBLIC connections without usable GeoIP observed during the current application session, routed here by ConnectionAnalyzer.
+Accumulates PUBLIC connections without usable GeoIP observed during the current application session, routed here by ConnectionAnalyzer. Entries are keyed by remote IP and port and record every protocol observed, the same as ConnectionState. Services present in ConnectionState are removed. Entries not seen within the cache retention period, if one is set, are removed.
 
 Retained entries may be enriched with completed AppInfo verification results during subsequent polling, the same as ConnectionState.
 
 Used by Unmapped Services.
 
 Cleared when the application exits or the user clears the cache.
+
+### StatusCache
+
+Session-scoped state for the CACHE counters in the status line.
+
+Records only what ConnectionState and UnmappedState do not hold: the sockets observed per service and the LAN/LOCAL services. MAP and UNM are counted from ConnectionState and UnmappedState, LOC from the LAN/LOCAL records, SERV as MAP + UNM + LOC, and SOCK from the socket records. The records follow cache retention and are cleared with the other caches.
+
+Services are counted by protocol, IP address, and port. Sockets are counted by protocol, IP address, port, and PID or process name.
+
+The browser receives only the five counter values.
 
 ### SignificanceHistory
 
@@ -466,10 +486,10 @@ run()
 During startup:
 
 1. Runtime configuration is created.
-2. GeoIP services are initialized.
+2. GeoIP services are initialized, and the valid database pair on disk, if any, is opened.
 3. Historical insights are loaded from disk.
 4. Dash callbacks are registered.
-5. The tray and browser launch are initialized, the web server and the poller start on background threads, and the main thread runs the application lifecycle.
+5. The tray and browser launch are initialized, the web server and the poller start on background threads, and the main thread runs the application lifecycle. Without a valid GeoIP database pair, the poller attempts to install DB-IP Lite before its first poll and starts polling whether the installation succeeds or fails.
 
 ---
 

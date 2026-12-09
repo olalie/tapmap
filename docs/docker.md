@@ -32,7 +32,7 @@ docker run --rm --name tapmap \
 
 The mounted host directory is used as the container data directory (`/data`).
 
-If no supported GeoIP databases are found, GeoIP Database Management opens automatically and guides you through the installation process.
+If `/data` contains no valid GeoIP database pair, TapMap installs DB-IP Lite when the container starts. See [GeoIP databases](#geoip-databases).
 
 Open:
 
@@ -305,13 +305,22 @@ stores the databases in:
 
 on the host system.
 
-For installation, updates, manual installation, and provider selection, see [GeoIP Database Management](geodb-management.md).
+If `/data` contains no valid database pair, TapMap installs DB-IP Lite when the container starts, before it starts collecting connections. `/data` must be writable. The container log shows the result:
+
+```text
+GeoDB operation install_dbip started
+GeoDB operation install_dbip finished: Database installation completed
+```
+
+If the installation fails, TapMap runs without geolocation. Open the web interface and click **Retry installation** in GeoIP Database Management, or install the databases manually. If `/data` already contains a valid database pair, nothing is downloaded.
+
+For installation, updates, manual installation, and provider switching, see [GeoIP Database Management](geodb-management.md).
 
 ## Troubleshooting
 
 ### No map locations
 
-Verify that supported GeoIP databases are installed and detected.
+Verify that supported GeoIP databases are installed and detected. Check the container log for the result of the automatic installation.
 
 See [GeoIP Database Management](geodb-management.md).
 

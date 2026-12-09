@@ -186,9 +186,7 @@ def render_about(
             "tapmap --configure-mqtt      Configure MQTT notifications"
         ),
         html.H2("Geolocation"),
-        html.P(
-            "Geolocation uses locally installed MaxMind GeoLite2 or DB-IP Lite .mmdb databases."
-        ),
+        html.P("Geolocation uses locally installed databases."),
         kv_table(geo_rows),
         html.P(
             [

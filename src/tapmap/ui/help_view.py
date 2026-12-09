@@ -50,7 +50,7 @@ def render_help() -> list[Any]:
         html.H2("Definitions"),
         html.P(
             "The map shows connections observed since TapMap started or Clear cache "
-            "(C) was last used."
+            "(C) was last used, within the cache retention period if one is set."
         ),
         html.Table(
             className="mx-table mx-kv",
@@ -500,15 +500,16 @@ def render_help() -> list[Any]:
         html.H2("Unmapped public services (missing geolocation)"),
         html.P(
             "The Unmapped window lists PUBLIC services that are not shown on the map because "
-            "geolocation is missing."
+            "geolocation is missing. Services are removed from this list once they appear on "
+            "the map."
         ),
         html.P(
             "Scope in this window describes where the service address belongs. "
             "LAN and LOCAL services are excluded from this view."
         ),
         html.P(
-            "Count shows how many sockets were merged into the row for the latest snapshot. "
-            "Rows are grouped by scope, protocol, IP, port, PID, and process."
+            "With Technical details, the window shows one row per service and application. "
+            "Otherwise, it shows one row per application with its number of services."
         ),
         html.P(
             "In narrow windows, some fields may be truncated. Hover a cell to see the full value."
@@ -597,9 +598,9 @@ def render_help() -> list[Any]:
         html.H3("CACHE"),
         html.P(
             [
-                "CACHE shows aggregated counters since the last Clear cache or app start.",
+                "CACHE shows the number of retained sockets and services.",
                 html.Br(),
-                "The map view is based on this cached data.",
+                "Entries removed by cache retention or Clear cache are no longer counted.",
             ]
         ),
         html.Table(
@@ -636,7 +637,7 @@ def render_help() -> list[Any]:
                 ),
             ],
         ),
-        html.P("SERV is derived from SOCK by ignoring PID and process."),
+        html.P("SERV is the sum of MAP, UNM, and LOC."),
         html.H3("UPDATED"),
         html.P("Time of the last snapshot."),
         html.H3("MYLOC: FIXED | ENV | AUTO | AUTO (NO GEO) | OFF"),
@@ -678,21 +679,19 @@ def render_help() -> list[Any]:
         ),
         html.H2("GeoIP databases"),
         html.P(
-            "TapMap uses local GeoIP databases for geolocation. Supported providers "
-            "include MaxMind GeoLite2 and DB-IP Lite."
+            "TapMap uses local GeoIP databases for geolocation and supports DB-IP Lite "
+            "and MaxMind GeoLite2."
         ),
         html.P(
-            "GeoIP Database Management is used to install, update, verify, and manage "
-            "supported databases."
+            "Use GeoIP Database Management to install and update databases, switch providers, "
+            "and verify database status."
         ),
         html.P(
-            "When no supported databases are detected, GeoIP Database Management "
-            "provides installation options for supported providers."
+            "When no valid GeoIP database pair is found at startup, TapMap installs DB-IP Lite "
+            "automatically. If the installation fails, GeoIP Database Management shows the "
+            "error and offers Retry installation, MaxMind GeoLite2, and manual installation."
         ),
-        html.P(
-            "Databases can be installed from GeoIP Database Management or managed "
-            "manually using the data folder."
-        ),
+        html.P("Databases can also be installed manually."),
         html.P(
             "Keep the databases up to date. Use the Update databases button regularly, "
             "for example once a month."
@@ -738,6 +737,10 @@ def render_help() -> list[Any]:
                 ),
                 html.Li(
                     "External public-IP lookup can be avoided by using fixed local coordinates."
+                ),
+                html.Li(
+                    "If no valid GeoIP database pair is found at startup, TapMap downloads "
+                    "DB-IP Lite."
                 ),
                 html.Li(
                     "GeoIP databases can be installed and updated from within TapMap or "
