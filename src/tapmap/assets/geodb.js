@@ -1,15 +1,8 @@
-/* GeoDB operation status messages. */
+/* GeoDB operation progress text, shown on click before the server state arrives. */
 document.addEventListener("click", (event) => {
-    const messages = {
-        btn_install_dbip: "Installing DB-IP databases...",
-        btn_install_maxmind: "Installing MaxMind databases...",
-        btn_update_databases: "Checking for updates...",
-        btn_check_databases: "Rechecking databases...",
-    };
+    const button = event.target.closest("button[data-progress]");
 
-    const text = messages[event.target.id];
-
-    if (!text) {
+    if (!button) {
         return;
     }
 
@@ -19,6 +12,7 @@ document.addEventListener("click", (event) => {
         return;
     }
 
-    status.textContent = text;
+    status.textContent = button.dataset.progress;
+    status.classList.remove("mx-status__value--error");
     status.classList.add("geodb-running");
 });

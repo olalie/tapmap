@@ -1,15 +1,21 @@
-"""Test GeoInfo lookup, enrichment, and cache behavior."""
+"""Test GeoInfo lookup, enrichment, cache, and pair reload behavior."""
 
 from pathlib import Path
 
+import pytest
+
 from tapmap.model import geoinfo
 from tapmap.model.geoinfo import GeoInfo
+
+CITY_DB = Path("City.mmdb")
+ASN_DB = Path("ASN.mmdb")
 
 
 class FakeReader:
     """Provide a minimal MaxMind reader stub."""
 
     def __init__(self, mapping):
+        """Store the records returned per IP."""
         self._mapping = mapping
         self.calls = []
         self.closed = False
@@ -23,17 +29,24 @@ class FakeReader:
         """Mark reader as closed."""
         self.closed = True
 
-    def metadata(self):
-        """Return minimal metadata with build_epoch for file validation flows."""
-        class Meta:
-            build_epoch = 1_714_521_600
 
-        return Meta()
+def _open_fake_pair(
+    monkeypatch, city_mapping: dict, asn_mapping: dict
+) -> tuple[GeoInfo, FakeReader, FakeReader]:
+    """Return GeoInfo with a fake MaxMind pair open, plus its City and ASN readers."""
+    city_reader = FakeReader(city_mapping)
+    asn_reader = FakeReader(asn_mapping)
+    readers = {CITY_DB: city_reader, ASN_DB: asn_reader}
+    monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
+
+    geo = GeoInfo()
+    geo.reload(provider="maxmind", city_db=CITY_DB, asn_db=ASN_DB)
+    return geo, city_reader, asn_reader
 
 
-def test_lookup_returns_empty_result_for_empty_ip(tmp_path: Path) -> None:
+def test_lookup_returns_empty_result_for_empty_ip() -> None:
     """Verify empty IP returns an empty lookup result."""
-    geo = GeoInfo(tmp_path)
+    geo = GeoInfo()
 
     assert geo.lookup("") == {
         "lat": None,
@@ -46,15 +59,11 @@ def test_lookup_returns_empty_result_for_empty_ip(tmp_path: Path) -> None:
     }
 
 
-def test_lookup_combines_city_and_asn_data(monkeypatch, tmp_path: Path) -> None:
+def test_lookup_combines_city_and_asn_data(monkeypatch) -> None:
     """Verify lookup merges city and ASN fields into one result."""
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
-    asn_db = tmp_path / GeoInfo.ASN_DB_NAME
-    city_db.write_text("", encoding="utf-8")
-    asn_db.write_text("", encoding="utf-8")
-
-    city_reader = FakeReader(
-        {
+    geo, _, _ = _open_fake_pair(
+        monkeypatch,
+        city_mapping={
             "203.0.113.10": {
                 "location": {"latitude": 59.91, "longitude": 10.75},
                 "city": {"names": {"en": "Oslo"}},
@@ -63,35 +72,18 @@ def test_lookup_combines_city_and_asn_data(monkeypatch, tmp_path: Path) -> None:
                     "iso_code": "NO",
                 },
             }
-        }
-    )
-    asn_reader = FakeReader(
-        {
+        },
+        asn_mapping={
             "203.0.113.10": {
                 "autonomous_system_number": 64500,
                 "autonomous_system_organization": "Example Networks",
             }
-        }
+        },
     )
 
-    def fake_open_database(path):
-        if path == city_db:
-            return city_reader
-        if path == asn_db:
-            return asn_reader
-        raise AssertionError(f"Unexpected database path: {path}")
-
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", fake_open_database)
-
-    geo = GeoInfo(tmp_path)
-
-    assert geo.city_enabled is True
-    assert geo.asn_enabled is True
+    assert geo.provider == "maxmind"
     assert geo.enabled is True
-
-    result = geo.lookup("203.0.113.10")
-
-    assert result == {
+    assert geo.lookup("203.0.113.10") == {
         "lat": 59.91,
         "lon": 10.75,
         "city": "Oslo",
@@ -102,27 +94,13 @@ def test_lookup_combines_city_and_asn_data(monkeypatch, tmp_path: Path) -> None:
     }
 
 
-def test_lookup_uses_cache_for_repeated_ip(monkeypatch, tmp_path: Path) -> None:
+def test_lookup_uses_cache_for_repeated_ip(monkeypatch) -> None:
     """Verify repeated lookup uses cached result."""
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
-    city_db.write_text("", encoding="utf-8")
-
-    city_reader = FakeReader(
-        {
-            "203.0.113.20": {
-                "location": {"latitude": 60.0, "longitude": 11.0},
-                "city": {"names": {"en": "Test City"}},
-                "country": {
-                    "names": {"en": "Test Country"},
-                    "iso_code": "TC",
-                },
-            }
-        }
+    geo, city_reader, _ = _open_fake_pair(
+        monkeypatch,
+        city_mapping={"203.0.113.20": {"location": {"latitude": 60.0, "longitude": 11.0}}},
+        asn_mapping={},
     )
-
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", lambda path: city_reader)
-
-    geo = GeoInfo(tmp_path)
 
     first = geo.lookup("203.0.113.20")
     second = geo.lookup("203.0.113.20")
@@ -131,15 +109,11 @@ def test_lookup_uses_cache_for_repeated_ip(monkeypatch, tmp_path: Path) -> None:
     assert city_reader.calls == ["203.0.113.20"]
 
 
-def test_enrich_updates_connections_in_place(monkeypatch, tmp_path: Path) -> None:
+def test_enrich_updates_connections_in_place(monkeypatch) -> None:
     """Verify enrich updates connection dictionaries in place."""
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
-    asn_db = tmp_path / GeoInfo.ASN_DB_NAME
-    city_db.write_text("", encoding="utf-8")
-    asn_db.write_text("", encoding="utf-8")
-
-    city_reader = FakeReader(
-        {
+    geo, _, _ = _open_fake_pair(
+        monkeypatch,
+        city_mapping={
             "203.0.113.30": {
                 "location": {"latitude": 51.5, "longitude": -0.1},
                 "city": {"names": {"en": "London"}},
@@ -148,27 +122,14 @@ def test_enrich_updates_connections_in_place(monkeypatch, tmp_path: Path) -> Non
                     "iso_code": "GB",
                 },
             }
-        }
-    )
-    asn_reader = FakeReader(
-        {
+        },
+        asn_mapping={
             "203.0.113.30": {
                 "autonomous_system_number": 64530,
                 "autonomous_system_organization": "Example ISP",
             }
-        }
+        },
     )
-
-    def fake_open_database(path):
-        if path == city_db:
-            return city_reader
-        if path == asn_db:
-            return asn_reader
-        raise AssertionError(f"Unexpected database path: {path}")
-
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", fake_open_database)
-
-    geo = GeoInfo(tmp_path)
 
     connections = [
         {"raddr_ip": "203.0.113.30", "proto": "tcp"},
@@ -191,76 +152,53 @@ def test_enrich_updates_connections_in_place(monkeypatch, tmp_path: Path) -> Non
     assert "lat" not in connections[2]
 
 
-def test_close_closes_open_readers(monkeypatch, tmp_path: Path) -> None:
-    """Verify close closes readers and clears enabled state."""
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
-    asn_db = tmp_path / GeoInfo.ASN_DB_NAME
-    city_db.write_text("", encoding="utf-8")
-    asn_db.write_text("", encoding="utf-8")
+def test_close_closes_readers_and_clears_cache(monkeypatch) -> None:
+    """Verify close closes readers, clears the provider, and discards cached lookups."""
+    ip = "203.0.113.50"
+    geo, city_reader, asn_reader = _open_fake_pair(
+        monkeypatch,
+        city_mapping={ip: {"location": {"latitude": 1.0, "longitude": 2.0}}},
+        asn_mapping={},
+    )
+    assert geo.lookup(ip)["lat"] == 1.0
 
-    city_reader = FakeReader({})
-    asn_reader = FakeReader({})
-
-    def fake_open_database(path):
-        if path == city_db:
-            return city_reader
-        if path == asn_db:
-            return asn_reader
-        raise AssertionError(f"Unexpected database path: {path}")
-
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", fake_open_database)
-
-    geo = GeoInfo(tmp_path)
     geo.close()
 
     assert city_reader.closed is True
     assert asn_reader.closed is True
-    assert geo.city_enabled is False
-    assert geo.asn_enabled is False
+    assert geo.provider == "none"
     assert geo.enabled is False
+    assert geo.lookup(ip)["lat"] is None
 
 
-def test_reload_reopens_readers(monkeypatch, tmp_path: Path) -> None:
-    """Verify reload closes and reopens database readers."""
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
-    city_db.write_text("", encoding="utf-8")
+def test_reload_replaces_readers_and_records_provider(monkeypatch) -> None:
+    """Verify reload opens the new pair, closes the previous readers, and records its provider."""
+    geo, maxmind_city, maxmind_asn = _open_fake_pair(monkeypatch, {}, {})
+    dbip_city = FakeReader({})
+    dbip_asn = FakeReader({})
+    readers = {Path("DBIP-City.mmdb"): dbip_city, Path("DBIP-ASN.mmdb"): dbip_asn}
+    monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
 
-    readers = [FakeReader({}), FakeReader({})]
+    geo.reload(provider="dbip", city_db=Path("DBIP-City.mmdb"), asn_db=Path("DBIP-ASN.mmdb"))
 
-    def fake_open_database(path):
-        assert path == city_db
-        return readers.pop(0)
-
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", fake_open_database)
-
-    geo = GeoInfo(tmp_path)
-    first_reader = geo._city_reader
-
-    assert first_reader is not None
-    assert geo.reload() is True
-    assert first_reader.closed is True
-    assert geo._city_reader is not first_reader
+    assert geo.provider == "dbip"
+    assert maxmind_city.closed is True
+    assert maxmind_asn.closed is True
+    assert dbip_city.closed is False
+    assert dbip_asn.closed is False
 
 
-def test_reload_clears_ip_cache(monkeypatch, tmp_path: Path) -> None:
-    """Verify reload discards cached lookups made before the database was available."""
+def test_reload_clears_ip_cache(monkeypatch) -> None:
+    """Verify reload discards cached lookups made before the pair was open."""
     ip = "203.0.113.40"
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
+    city_reader = FakeReader({ip: {"location": {"latitude": 40.0, "longitude": -74.0}}})
+    readers = {CITY_DB: city_reader, ASN_DB: FakeReader({})}
+    monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
 
-    geo = GeoInfo(tmp_path)
-    assert geo.enabled is False
+    geo = GeoInfo()
+    assert geo.lookup(ip)["lat"] is None
 
-    cached_before_reload = geo.lookup(ip)
-    assert cached_before_reload["lat"] is None
-
-    city_db.write_text("", encoding="utf-8")
-    city_reader = FakeReader(
-        {ip: {"location": {"latitude": 40.0, "longitude": -74.0}}}
-    )
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", lambda path: city_reader)
-
-    assert geo.reload() is True
-
+    geo.reload(provider="maxmind", city_db=CITY_DB, asn_db=ASN_DB)
     result = geo.lookup(ip)
 
     assert result["lat"] == 40.0
@@ -268,37 +206,38 @@ def test_reload_clears_ip_cache(monkeypatch, tmp_path: Path) -> None:
     assert city_reader.calls == [ip]
 
 
-def test_open_readers_falls_back_to_dbip_file_names(monkeypatch, tmp_path: Path) -> None:
-    """Verify GeoInfo opens DB-IP file names when GeoLite2 files are absent."""
-    city_db = tmp_path / GeoInfo.DBIP_CITY_DB_NAME
-    asn_db = tmp_path / GeoInfo.DBIP_ASN_DB_NAME
-    city_db.write_text("", encoding="utf-8")
-    asn_db.write_text("", encoding="utf-8")
-
-    city_reader = FakeReader({})
-    asn_reader = FakeReader({})
+def test_failed_reload_keeps_current_readers_provider_and_cache(monkeypatch) -> None:
+    """Verify a pair that cannot be opened leaves the open pair in use."""
+    ip = "203.0.113.60"
+    geo, maxmind_city, maxmind_asn = _open_fake_pair(
+        monkeypatch,
+        city_mapping={ip: {"location": {"latitude": 5.0, "longitude": 6.0}}},
+        asn_mapping={},
+    )
+    assert geo.lookup(ip)["lat"] == 5.0
+    dbip_city = FakeReader({})
 
     def fake_open_database(path):
-        if path == city_db:
-            return city_reader
-        if path == asn_db:
-            return asn_reader
-        raise AssertionError(f"Unexpected database path: {path}")
+        """Open the DB-IP City file; fail for the DB-IP ASN file."""
+        if path == Path("DBIP-ASN.mmdb"):
+            raise OSError("cannot open")
+        return dbip_city
 
     monkeypatch.setattr(geoinfo.maxminddb, "open_database", fake_open_database)
 
-    geo = GeoInfo(tmp_path)
+    with pytest.raises(OSError):
+        geo.reload(provider="dbip", city_db=Path("DBIP-City.mmdb"), asn_db=Path("DBIP-ASN.mmdb"))
 
-    assert geo.city_enabled is True
-    assert geo.asn_enabled is True
-    assert geo.enabled is True
+    assert geo.provider == "maxmind"
+    assert dbip_city.closed is True
+    assert maxmind_city.closed is False
+    assert maxmind_asn.closed is False
+    assert geo.lookup(ip)["lat"] == 5.0
+    assert maxmind_city.calls == [ip]
 
 
-def test_cache_eviction_discards_oldest_entry(monkeypatch, tmp_path: Path) -> None:
+def test_cache_eviction_discards_oldest_entry(monkeypatch) -> None:
     """Verify cache evicts the least recently used entry."""
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
-    city_db.write_text("", encoding="utf-8")
-
     city_reader = FakeReader(
         {
             "203.0.113.1": {"location": {"latitude": 1.0, "longitude": 1.0}},
@@ -306,10 +245,11 @@ def test_cache_eviction_discards_oldest_entry(monkeypatch, tmp_path: Path) -> No
             "203.0.113.3": {"location": {"latitude": 3.0, "longitude": 3.0}},
         }
     )
+    readers = {CITY_DB: city_reader, ASN_DB: FakeReader({})}
+    monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
 
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", lambda path: city_reader)
-
-    geo = GeoInfo(tmp_path, cache_size=2)
+    geo = GeoInfo(cache_size=2)
+    geo.reload(provider="maxmind", city_db=CITY_DB, asn_db=ASN_DB)
 
     geo.lookup("203.0.113.1")
     geo.lookup("203.0.113.2")
@@ -318,16 +258,14 @@ def test_cache_eviction_discards_oldest_entry(monkeypatch, tmp_path: Path) -> No
     assert list(geo._ip_cache.keys()) == ["203.0.113.2", "203.0.113.3"]
 
 
-def test_context_manager_closes_readers(monkeypatch, tmp_path: Path) -> None:
+def test_context_manager_closes_readers(monkeypatch) -> None:
     """Verify context manager closes readers on exit."""
-    city_db = tmp_path / GeoInfo.CITY_DB_NAME
-    city_db.write_text("", encoding="utf-8")
+    readers = {CITY_DB: FakeReader({}), ASN_DB: FakeReader({})}
+    monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
 
-    city_reader = FakeReader({})
+    with GeoInfo() as geo:
+        geo.reload(provider="maxmind", city_db=CITY_DB, asn_db=ASN_DB)
+        assert geo.enabled is True
 
-    monkeypatch.setattr(geoinfo.maxminddb, "open_database", lambda path: city_reader)
-
-    with GeoInfo(tmp_path) as geo:
-        assert geo.city_enabled is True
-
-    assert city_reader.closed is True
+    assert readers[CITY_DB].closed is True
+    assert readers[ASN_DB].closed is True

@@ -19,6 +19,7 @@ def render_layout(
     poll_interval_ms: int,
     status_cache_store: dict[str, Any],
     initial_modal_state: dict[str, Any] | None,
+    initial_geodb_state: dict[str, Any],
     initial_modal_open: bool,
     initial_body_children: list[Any],
     initial_body_class: str,
@@ -49,7 +50,7 @@ def render_layout(
             dcc.Store(id="camera_mode", data=None),
             dcc.Store(id="key_action", data=None),
             dcc.Store(id="status_flash", data=None),
-            dcc.Store(id="geodb_event", data=None),
+            dcc.Store(id="geodb_state", data=initial_geodb_state),
             dcc.Store(id="model_snapshot", data=None),
             dcc.Store(id="insights_cache", data={"top": {}}),
             dcc.Store(id="status_cache", data=status_cache_store),
@@ -227,6 +228,26 @@ def render_layout(
                 ),
             ),
         ],
+    )
+
+
+_GEO_ATTRIBUTION = {
+    "dbip": ("DB-IP", "https://db-ip.com"),
+    "maxmind": ("MaxMind", "https://www.maxmind.com"),
+}
+
+
+def render_geo_attribution(provider: str) -> html.Span:
+    """Render attribution for the active GeoIP provider."""
+    if provider not in _GEO_ATTRIBUTION:
+        return html.Span("No GeoIP database \u2013 press G", className="status-bar__geo")
+    name, url = _GEO_ATTRIBUTION[provider]
+    return html.Span(
+        [
+            "IP Geolocation by ",
+            html.A(name, href=url, target="_blank", rel="noopener noreferrer"),
+        ],
+        className="status-bar__geo",
     )
 
 

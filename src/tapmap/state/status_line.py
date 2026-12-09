@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .status_cache import StatusCache
+from .status_cache import StatusCounts, format_counts
 
 
 def render_status_text(
     *,
     snapshot: Any,
-    status_cache_data: Any,
+    status_cache_data: StatusCounts,
     status_flash: Any,
     myloc_label: str,
     to_int: Any,
@@ -25,8 +25,7 @@ def render_status_text(
         if isinstance(message, str) and message:
             return message
 
-    status_cache = StatusCache.from_store(status_cache_data)
-    cache_chain = status_cache.format_chain()
+    cache_chain = format_counts(status_cache_data)
 
     live_tcp_total = 0
     live_tcp_established = 0

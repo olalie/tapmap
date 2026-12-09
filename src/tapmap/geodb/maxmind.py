@@ -6,17 +6,21 @@ Contains credential and remote/download logic specific to MaxMind GeoLite2.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tarfile
-import tempfile
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
 import keyring
-import maxminddb
 import requests
+
+from .mmdb import ASN_TYPE, CITY_TYPE, read_build_epoch
+
+
+class InvalidCredentialsError(ValueError):
+    """MaxMind credentials are incomplete or rejected by MaxMind."""
 
 
 class MaxMindProvider:
@@ -38,6 +42,7 @@ class MaxMindProvider:
         data_dir: Path,
         is_docker: bool = False,
     ) -> None:
+        """Use data_dir for databases and, in Docker, the credential file."""
         self.data_dir = Path(data_dir)
         self.is_docker = is_docker
 
@@ -57,19 +62,6 @@ class MaxMindProvider:
         return self.data_dir / "maxmind.json"
 
     @staticmethod
-    def _read_build_epoch(path: Path) -> int | None:
-        """Return build epoch from MMDB metadata, or None if unreadable."""
-        if not path.exists():
-            return None
-        try:
-            with maxminddb.open_database(path) as reader:
-                build_epoch = reader.metadata().build_epoch
-        except Exception:
-            return None
-
-        return int(build_epoch) if isinstance(build_epoch, int) else None
-
-    @staticmethod
     def _epoch_to_date(epoch: int | None) -> str | None:
         """Format epoch as YYYY-MM-DD in UTC."""
         if epoch is None:
@@ -81,8 +73,8 @@ class MaxMindProvider:
         city_installed = self.city_path.exists()
         asn_installed = self.asn_path.exists()
 
-        city_epoch = self._read_build_epoch(self.city_path)
-        asn_epoch = self._read_build_epoch(self.asn_path)
+        city_epoch = read_build_epoch(self.city_path, CITY_TYPE)
+        asn_epoch = read_build_epoch(self.asn_path, ASN_TYPE)
 
         city_valid = city_epoch is not None
         asn_valid = asn_epoch is not None
@@ -216,9 +208,14 @@ class MaxMindProvider:
         )
 
     def validate_credentials(self, account_id: str, license_key: str) -> None:
-        """Validate MaxMind credentials."""
+        """Validate MaxMind credentials with one HEAD request.
+
+        Raises:
+            InvalidCredentialsError: Credentials are incomplete or rejected (HTTP 401).
+            ValueError: MaxMind cannot be reached or reports another failure.
+        """
         if not account_id or not license_key:
-            raise ValueError("Account ID and license key are required")
+            raise InvalidCredentialsError("Account ID and license key are required")
 
         url = self._download_url(self.CITY_DOWNLOAD_NAME, license_key)
 
@@ -235,7 +232,7 @@ class MaxMindProvider:
             status = exc.response.status_code if exc.response is not None else None
 
             if status == 401:
-                raise ValueError("Invalid MaxMind credentials.") from None
+                raise InvalidCredentialsError("Invalid MaxMind credentials.") from None
 
             if status == 429:
                 raise ValueError(
@@ -250,8 +247,13 @@ class MaxMindProvider:
         except requests.RequestException:
             raise ValueError("Unable to contact MaxMind.") from None
 
-    def _remote_last_modified_epoch(self, edition_id: str) -> int:
-        """Return remote Last-Modified epoch for one MaxMind edition."""
+    def _remote_release_date(self, edition_id: str) -> str:
+        """Return the remote release date (YYYY-MM-DD) of one MaxMind edition.
+
+        Raises:
+            InvalidCredentialsError: MaxMind rejects the stored credentials (HTTP 401).
+            RuntimeError: The request fails otherwise, or the response names no release date.
+        """
         account_id, license_key = self.load_credentials()
         url = self._download_url(edition_id, license_key)
 
@@ -263,61 +265,69 @@ class MaxMindProvider:
                 allow_redirects=True,
             )
             response.raise_for_status()
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            if exc.response is not None and exc.response.status_code == 401:
+                raise InvalidCredentialsError("Invalid MaxMind credentials.") from None
             raise RuntimeError("Unable to fetch MaxMind remote version") from None
 
-        last_modified = response.headers.get("Last-Modified")
-        if last_modified is None:
-            raise RuntimeError("Unable to fetch MaxMind remote version")
-
-        try:
-            return int(parsedate_to_datetime(last_modified).timestamp())
-        except Exception as exc:
-            raise RuntimeError("Unable to parse MaxMind remote version") from exc
+        # The file name date matches the local build date (e.g. GeoLite2-City_20261204.tar.gz).
+        # Last-Modified is the later publication time and can fall on the next day.
+        match = re.search(
+            r"_(\d{4})(\d{2})(\d{2})\.tar\.gz",
+            response.headers.get("Content-Disposition", ""),
+        )
+        if match is None:
+            raise RuntimeError("Unable to parse MaxMind remote version")
+        return "-".join(match.groups())
 
     def fetch_remote_version(self) -> str:
         """Return MaxMind remote version key for update logic.
 
-        Uses the minimum (oldest) City/ASN Last-Modified date.
+        Uses the minimum (oldest) City/ASN release date.
         """
-        city_epoch = self._remote_last_modified_epoch(self.CITY_DOWNLOAD_NAME)
-        asn_epoch = self._remote_last_modified_epoch(self.ASN_DOWNLOAD_NAME)
-        return self._epoch_to_date(min(city_epoch, asn_epoch))
+        return min(
+            self._remote_release_date(self.CITY_DOWNLOAD_NAME),
+            self._remote_release_date(self.ASN_DOWNLOAD_NAME),
+        )
 
     def _download_edition_to(self, *, edition_id: str, target_path: Path) -> Path:
-        """Download one MaxMind edition and extract MMDB into target_path."""
+        """Download one MaxMind edition archive next to target_path and extract its MMDB file.
+
+        The archive is removed after extraction.
+        """
         account_id, license_key = self.load_credentials()
         url = self._download_url(edition_id, license_key)
+        archive_path = target_path.with_name(f"{edition_id}.tar.gz")
 
         try:
-            response = requests.get(
+            with requests.get(
                 url,
                 auth=(account_id, license_key),
                 timeout=120,
-            )
-            response.raise_for_status()
+                stream=True,
+            ) as response:
+                response.raise_for_status()
+                with open(archive_path, "wb") as archive_file:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        archive_file.write(chunk)
         except requests.RequestException:
             raise RuntimeError("Unable to download MaxMind database") from None
 
-        with tempfile.TemporaryDirectory() as temp_dir_name:
-            temp_dir = Path(temp_dir_name)
-            archive_path = temp_dir / f"{edition_id}.tar.gz"
-            archive_path.write_bytes(response.content)
+        with tarfile.open(archive_path, "r:gz") as archive:
+            mmdb_member = next(
+                (
+                    member
+                    for member in archive.getmembers()
+                    if member.isfile() and member.name.endswith(".mmdb")
+                ),
+                None,
+            )
+            if mmdb_member is None:
+                raise RuntimeError("Unable to download MaxMind database")
+            with archive.extractfile(mmdb_member) as source, open(target_path, "wb") as destination:
+                shutil.copyfileobj(source, destination)
 
-            with tarfile.open(archive_path, "r:gz") as archive:
-                mmdb_member = next(
-                    (member for member in archive.getmembers() if member.name.endswith(".mmdb")),
-                    None,
-                )
-                if mmdb_member is None:
-                    raise RuntimeError("Unable to download MaxMind database")
-                archive.extract(mmdb_member, path=temp_dir, filter="data")
-
-            extracted_path = temp_dir / mmdb_member.name
-            temp_target = target_path.with_name(target_path.name + ".tmp")
-            shutil.copy2(extracted_path, temp_target)
-            temp_target.replace(target_path)
-
+        archive_path.unlink()
         return target_path
 
     def download_pair_to(self, target_dir: Path) -> tuple[Path, Path]:

@@ -9,10 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-ACTION_GEO_RECHECK = "geo_recheck"
-ACTION_GEO_INSTALL_MAXMIND = "geo_install_maxmind"
-ACTION_GEO_INSTALL_DBIP = "geo_install_dbip"
-ACTION_GEO_UPDATE = "geo_update"
 ACTION_CLEAR_CACHE = "clear_cache"
 ACTION_NORMAL_POLL = "normal_poll"
 ACTION_REBUILD_VIEW = "rebuild_view"

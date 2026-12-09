@@ -1,5 +1,29 @@
 # Unreleased
 
+### Features
+- When no valid GeoIP database pair is found at startup, TapMap now installs DB-IP Lite automatically. GeoIP Database Management shows the progress and offers **Retry installation** if the installation fails.
+- GeoIP Database Management can now switch between DB-IP Lite and MaxMind GeoLite2. Stored MaxMind credentials are kept.
+- The status line now shows the GeoIP provider in use, with a link to the provider.
+
+### Improvements
+- MaxMind credentials can now be changed at any time and are validated before they are stored.
+- GeoIP database installations, updates and switches now run in the background.
+- If new GeoIP databases cannot be opened, TapMap continues to use the previous databases.
+- GeoIP database downloads use less memory.
+- The CACHE counters in the status line now show the current cache contents and follow cache retention and Clear cache. The status line sends less data to the browser.
+- Map details and Export cache now show every protocol observed for a remote IP address and port.
+
+### Fixes
+- Services no longer stay in Unmapped after they appear on the map.
+- TapMap now uses only a complete City and ASN database pair from one provider.
+- Fixed MaxMind GeoLite2 updates that downloaded the databases again although they were already up to date.
+- Fixed an error when the public IP lookup service stopped responding or closed the connection during a request.
+- Fixed GeoIP Database Management opening again on every page load after databases had been installed.
+- Recheck databases no longer reports an error when the data folder contains no databases.
+
+### Documentation
+- Documented automatic DB-IP Lite installation, provider switching and MaxMind credentials, and corrected the descriptions of cache retention, the Unmapped window and the CACHE counters.
+
 ## 1.15.0 - 2026-12-03
 
 ### Features

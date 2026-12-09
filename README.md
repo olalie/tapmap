@@ -124,7 +124,7 @@ The Daily Activity Report provides a broader summary of recent activity:
 - Country activity visualization
 - Generated activity logs with detailed timelines
 
-The map shows connections observed since TapMap started or the cache was last cleared, while Insights and the Daily Activity Report use historical activity collected during the last 30 days.
+The map shows connections observed since TapMap started or the cache was last cleared. Cache retention can limit this period. Insights and the Daily Activity Report use activity collected during the last 30 days.
 
 To build a complete activity history, keep TapMap running while your system is in use. Running it at startup is recommended.
 
@@ -187,9 +187,9 @@ Users running TapMap from source can also adjust settings in `config.py`.
 
 TapMap uses GeoIP databases to display locations on the map.
 
-If no supported databases are found, GeoIP Database Management opens automatically and guides you through database setup.
+TapMap automatically installs DB-IP Lite if no valid GeoIP database pair is found at startup.
 
-Installation, updates, provider selection, and manual installation are documented in [GeoIP Database Management](https://olalie.github.io/tapmap/geodb-management/).
+Installation, updates, provider switching, and manual installation are documented in [GeoIP Database Management](https://olalie.github.io/tapmap/geodb-management/).
 
 ---
 
@@ -230,7 +230,7 @@ Historical analysis of applications, providers, countries, and activity patterns
 ![Daily Activity Report](docs/images/daily_activity_report.png)
 
 #### GeoIP Database Management
-Install, update, verify, and manage GeoIP databases used for geolocation.
+Install and update GeoIP databases, switch providers, and verify database status.
 
 ![GeoIP Database Management](docs/images/geoip_db_mgt.png)
 

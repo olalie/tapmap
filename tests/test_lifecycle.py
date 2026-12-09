@@ -298,6 +298,44 @@ def test_start_poller_thread_polls_immediately_and_repeats_until_shutdown() -> N
     assert thread.name == "tapmap-poller"
 
 
+def test_poller_runs_startup_step_before_polling() -> None:
+    """Finish before_first_poll before the first poll."""
+    coordinator = LifecycleCoordinator()
+    calls: list[str] = []
+    first_poll_done = threading.Event()
+
+    def _poll() -> None:
+        """Record the poll and signal it."""
+        calls.append("poll")
+        first_poll_done.set()
+
+    thread = lifecycle.start_poller_thread(
+        _poll, 0.01, coordinator, before_first_poll=lambda: calls.append("before")
+    )
+    assert first_poll_done.wait(timeout=5)
+    coordinator.request_shutdown()
+    thread.join(timeout=5)
+
+    assert calls[:2] == ["before", "poll"]
+
+
+def test_poller_skips_polling_after_startup_shutdown() -> None:
+    """Return without polling when shutdown is requested during before_first_poll."""
+    coordinator = LifecycleCoordinator()
+    calls: list[None] = []
+
+    thread = lifecycle.start_poller_thread(
+        lambda: calls.append(None),
+        0.01,
+        coordinator,
+        before_first_poll=coordinator.request_shutdown,
+    )
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert calls == []
+
+
 def test_start_poller_thread_logs_failed_poll_and_keeps_polling(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

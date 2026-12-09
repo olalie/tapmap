@@ -7,7 +7,9 @@ API suitable for callback orchestration in app.py.
 from __future__ import annotations
 
 import logging
-import tempfile
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -15,7 +17,7 @@ from typing import Any, Literal, TypedDict
 from tapmap.runtime import RuntimeContext
 
 from .dbip import DbIpProvider
-from .maxmind import MaxMindProvider
+from .maxmind import InvalidCredentialsError, MaxMindProvider
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,21 @@ class GeoDbResponse(TypedDict):
     checked_at: str | None
 
 
+@dataclass(frozen=True)
+class GeoDbPair:
+    """Identify the City and ASN database files of one provider."""
+
+    provider: Literal["maxmind", "dbip"]
+    city_db: Path
+    asn_db: Path
+
+
+ActivatePair = Callable[[GeoDbPair], None]
+
+STAGING_DIR_NAME = "geodb-staging"
+PROVIDER_NAMES = {"maxmind": "MaxMind GeoLite2", "dbip": "DB-IP Lite"}
+
+
 class GeoDbService:
     """Coordinate local GeoDB status and provider operations.
 
@@ -46,6 +63,7 @@ class GeoDbService:
     """
 
     def __init__(self, runtime: RuntimeContext) -> None:
+        """Create the provider handlers for the runtime's GeoIP data directory."""
         self.runtime = runtime
         self.data_dir = runtime.geo_data_dir
         self.maxmind = MaxMindProvider(
@@ -53,12 +71,6 @@ class GeoDbService:
             is_docker=runtime.is_docker,
         )
         self.dbip = DbIpProvider(data_dir=self.data_dir)
-        self._busy = False
-
-    @property
-    def busy(self) -> bool:
-        """Return whether a GeoDB operation is running."""
-        return self._busy
 
     @staticmethod
     def _empty_status(message: str) -> GeoDbResponse:
@@ -134,142 +146,214 @@ class GeoDbService:
             local = DbIpProvider(staged_dir).get_local_status()
         return self._pair_is_valid(local)
 
-    def _activate_staged_pair(
+    def _place_staged_pair(
         self,
         provider: Literal["maxmind", "dbip"],
         staged_dir: Path,
     ) -> None:
-        """Replace live provider files with validated staged files."""
-        city_name, asn_name = self._provider_file_names(provider)
-        staged_city = staged_dir / city_name
-        staged_asn = staged_dir / asn_name
+        """Move validated staged files into the data directory, City first."""
+        pair = self._disk_pair(provider)
+        staged_dir.joinpath(pair.city_db.name).replace(pair.city_db)
+        staged_dir.joinpath(pair.asn_db.name).replace(pair.asn_db)
 
-        live_city = self.data_dir / city_name
-        live_asn = self.data_dir / asn_name
+    def _download_and_place(
+        self, provider: Literal["maxmind", "dbip"], *, is_update: bool
+    ) -> GeoDbResponse | None:
+        """Download, validate and place provider's pair; return an error response on failure.
 
-        staged_city.replace(live_city)
-        staged_asn.replace(live_asn)
-
-    def _install_provider(self, provider: Literal["maxmind", "dbip"]) -> GeoDbResponse:
-        """Run staged install for one provider and return resulting status."""
-        with tempfile.TemporaryDirectory(dir=self.data_dir) as temp_dir_name:
-            staged_dir = Path(temp_dir_name)
-
+        Stage downloads in `data_dir/geodb-staging`, emptied before the download
+        and removed afterwards. When placement fails, remove the placed files
+        unless is_update.
+        """
+        staged_dir = self.data_dir / STAGING_DIR_NAME
+        try:
             try:
+                # Leftovers from an interrupted operation are removed here.
+                if staged_dir.exists():
+                    shutil.rmtree(staged_dir)
+                staged_dir.mkdir()
                 if provider == "maxmind":
                     self.maxmind.download_pair_to(staged_dir)
                 else:
                     self.dbip.download_pair_to(staged_dir)
             except Exception:
-                logger.exception("Unable to download provider databases")
-                status = self.local_status()
-                status["message"] = "Unable to download provider databases"
-                status["error"] = "download_failed"
-                return status
+                message = f"Unable to download {PROVIDER_NAMES[provider]} databases"
+                logger.exception(message)
+                return self._result(message, "download_failed")
 
             if not self._validate_staged_pair(provider, staged_dir):
-                status = self.local_status()
-                status["message"] = "Downloaded databases failed validation"
-                status["error"] = "validation_failed"
-                return status
+                return self._result("Downloaded databases failed validation", "validation_failed")
 
             try:
-                self._activate_staged_pair(provider, staged_dir)
+                self._place_staged_pair(provider, staged_dir)
             except Exception:
-                logger.exception("Unable to activate downloaded databases")
-                status = self.local_status()
-                status["message"] = "Unable to activate downloaded databases"
-                status["error"] = "activation_failed"
-                return status
+                logger.exception("Unable to place downloaded databases")
+                # Preserve existing provider files when an update fails.
+                if not is_update:
+                    self._remove_pair_files(provider)
+                return self._result("Unable to place downloaded databases", "placement_failed")
+        finally:
+            # Best effort; the next operation empties the directory again.
+            shutil.rmtree(staged_dir, ignore_errors=True)
 
+        return None
+
+    def _remove_pair_files(self, provider: Literal["maxmind", "dbip"]) -> bool:
+        """Delete provider's City and ASN files; return True when neither remains.
+
+        Log each file that cannot be deleted.
+        """
+        is_removed = True
+        pair = self._disk_pair(provider)
+        for path in (pair.city_db, pair.asn_db):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Unable to remove %s", path, exc_info=True)
+                is_removed = False
+        return is_removed
+
+    def _result(self, message: str, error: str | None = None) -> GeoDbResponse:
+        """Return the current local status with message and error."""
         status = self.local_status()
-        status["message"] = "Database installation completed"
-        status["error"] = None
+        status["message"] = message
+        status["error"] = error
         return status
 
-    def local_status(self) -> GeoDbResponse:
-        """Return the current local provider status from disk.
+    def _select_valid_pair(
+        self,
+    ) -> tuple[Literal["maxmind", "dbip"], dict[str, Any]] | None:
+        """Return the provider and local status of the selected valid pair, or None.
 
-        Active-provider semantics:
-        - Prefer MaxMind when both providers are valid.
-        - Otherwise use DB-IP when valid.
-        - Otherwise provider is none.
-        The installed/valid/date/version fields describe only the active
-        provider, not all provider files present on disk.
+        Select MaxMind when its pair is valid, otherwise DB-IP when its pair is
+        valid. A pair is valid only when both of its own files are valid.
         """
         maxmind_local = self.maxmind.get_local_status()
-        dbip_local = self.dbip.get_local_status()
-
         if self._pair_is_valid(maxmind_local):
-            return self._add_checked_at(
-                self._build_active_status(
-                    provider="maxmind",
-                    local=maxmind_local,
-                    message="MaxMind GeoLite2 databases detected",
-                )
-            )
+            return "maxmind", maxmind_local
 
+        dbip_local = self.dbip.get_local_status()
         if self._pair_is_valid(dbip_local):
-            return self._add_checked_at(
-                self._build_active_status(
-                    provider="dbip",
-                    local=dbip_local,
-                    message="DB-IP Lite databases detected",
-                )
-            )
+            return "dbip", dbip_local
 
-        status = self._empty_status("No valid GeoIP provider databases detected.")
-        return self._add_checked_at(status)
+        return None
+
+    def _disk_pair(self, provider: Literal["maxmind", "dbip"]) -> GeoDbPair:
+        """Return provider's City and ASN paths in the data directory."""
+        city_name, asn_name = self._provider_file_names(provider)
+        return GeoDbPair(
+            provider=provider,
+            city_db=self.data_dir / city_name,
+            asn_db=self.data_dir / asn_name,
+        )
+
+    def _has_valid_pair(self, provider: Literal["maxmind", "dbip"]) -> bool:
+        """Return True when provider's City and ASN files in the data directory are valid."""
+        local = (self.maxmind if provider == "maxmind" else self.dbip).get_local_status()
+        return self._pair_is_valid(local)
+
+    def selected_pair(self) -> GeoDbPair | None:
+        """Return the database pair to open from disk, or None without a valid pair."""
+        selection = self._select_valid_pair()
+        if selection is None:
+            return None
+
+        provider, _ = selection
+        return self._disk_pair(provider)
+
+    def local_status(self) -> GeoDbResponse:
+        """Return the status of the disk-selected pair (see `selected_pair`).
+
+        The installed/valid/date/version fields describe only the selected
+        provider, not all provider files present on disk.
+        """
+        selection = self._select_valid_pair()
+        if selection is None:
+            status = self._empty_status("No valid GeoIP database pair found")
+            return self._add_checked_at(status)
+
+        provider, local = selection
+        message = {
+            "maxmind": "MaxMind GeoLite2 databases detected",
+            "dbip": "DB-IP Lite databases detected",
+        }[provider]
+        return self._add_checked_at(
+            self._build_active_status(provider=provider, local=local, message=message)
+        )
 
     def recheck(self) -> GeoDbResponse:
         """Re-evaluate local database status."""
         return self.local_status()
 
-    def install(self, provider: str) -> GeoDbResponse:
-        """Install provider databases using staged download and validation."""
-        status = self.local_status()
+    def install(self, provider: str, activate: ActivatePair) -> GeoDbResponse:
+        """Make provider's pair the active pair and remove the other provider's pair.
 
-        if self._busy:
-            status["message"] = "Another GeoDB operation is already running"
-            status["error"] = "busy"
-            return status
-
+        Reuse a valid pair of provider in the data directory, otherwise download,
+        validate and place one. Call activate with the pair; activate raises when
+        the pair cannot be opened. Remove the other provider's valid pair only
+        after activate succeeds, and report a switch when that pair existed. When
+        activate fails, remove the downloaded files and leave all other files in place.
+        """
         if provider not in {"maxmind", "dbip"}:
-            status["message"] = "Unknown provider requested for installation"
-            status["error"] = "invalid_provider"
-            return status
+            return self._result("Unknown provider requested for installation", "invalid_provider")
 
-        self._busy = True
+        is_reused = self._has_valid_pair(provider)
+        if not is_reused:
+            error_status = self._download_and_place(provider, is_update=False)
+            if error_status is not None:
+                return error_status
+
         try:
-            return self._install_provider(provider)
-        finally:
-            self._busy = False
+            activate(self._disk_pair(provider))
+        except Exception:
+            logger.exception("Unable to open %s databases", PROVIDER_NAMES[provider])
+            if not is_reused:
+                self._remove_pair_files(provider)
+            return self._result("Unable to open the new databases", "activation_failed")
 
-    def update(self) -> GeoDbResponse:
-        """Update currently active provider after explicit version comparison."""
+        previous = "dbip" if provider == "maxmind" else "maxmind"
+        is_switch = self._has_valid_pair(previous)
+        if not is_switch:
+            return self._result("Database installation completed")
+        if not self._remove_pair_files(previous):
+            return self._result(
+                f"Unable to remove {PROVIDER_NAMES[previous]} database files", "remove_failed"
+            )
+        return self._result(f"Switched to {PROVIDER_NAMES[provider]}")
+
+    def update(self, activate: ActivatePair) -> GeoDbResponse:
+        """Update the disk-selected provider when the remote version is newer.
+
+        Download, validate and place the new pair, then call activate with it;
+        activate raises when the pair cannot be opened. Placed files stay in
+        place when placement or activation fails.
+        """
         status = self.local_status()
 
-        if self._busy:
-            status["message"] = "Another GeoDB operation is already running"
-            status["error"] = "busy"
+        provider = status["provider"]
+        local_version = status["local_version"]
+
+        if provider == "none":
+            status["message"] = "No active provider available for update"
+            status["error"] = "no_provider"
             return status
 
-        self._busy = True
-        try:
-            provider = status["provider"]
-            local_version = status["local_version"]
+        if not isinstance(local_version, str) or not local_version:
+            status["message"] = "Unable to determine local provider version"
+            status["error"] = "local_version_missing"
+            return status
 
-            if provider == "none":
-                status["message"] = "No active provider available for update"
-                status["error"] = "no_provider"
+        if provider == "maxmind":
+            try:
+                has_credentials = self.maxmind.credentials_exist()
+            except Exception:
+                logger.exception("Unable to read stored MaxMind credentials")
+                status["message"] = "Unable to read stored MaxMind credentials"
+                status["error"] = "credential_read_failed"
+                status["update_available"] = "unknown"
                 return status
 
-            if not isinstance(local_version, str) or not local_version:
-                status["message"] = "Unable to determine local provider version"
-                status["error"] = "local_version_missing"
-                return status
-
-            if provider == "maxmind" and not self.maxmind.credentials_exist():
+            if not has_credentials:
                 status["message"] = (
                     "Configure MaxMind Account ID and License Key before updating databases"
                 )
@@ -277,39 +361,53 @@ class GeoDbService:
                 status["update_available"] = "unknown"
                 return status
 
+        try:
+            if provider == "maxmind":
+                remote_version = self.maxmind.fetch_remote_version()
+            else:
+                remote_version = self.dbip.fetch_remote_version()
+        except InvalidCredentialsError as exc:
+            status["message"] = str(exc)
+            status["error"] = "credentials_invalid"
+            status["update_available"] = "unknown"
+            return status
+
+        except ValueError as exc:
+            status["message"] = str(exc)
+            status["error"] = "credentials_missing"
+            status["update_available"] = "unknown"
+            return status
+
+        except Exception:
+            logger.exception("Unable to check for database updates")
+            status["message"] = "Unable to check for database updates"
+            status["error"] = "remote_check_failed"
+            status["update_available"] = "unknown"
+            return status
+
+        status["remote_version"] = remote_version
+
+        if not self._is_remote_newer(local_version, remote_version):
+            status["update_available"] = "no"
+            status["message"] = "Databases are already up to date"
+            status["error"] = None
+            return status
+
+        result = self._download_and_place(provider, is_update=True)
+        if result is None:
             try:
-                if provider == "maxmind":
-                    remote_version = self.maxmind.fetch_remote_version()
-                else:
-                    remote_version = self.dbip.fetch_remote_version()
-            except ValueError as exc:
-                status["message"] = str(exc)
-                status["error"] = "credentials_missing"
-                status["update_available"] = "unknown"
-                return status
-
+                activate(self._disk_pair(provider))
             except Exception:
-                logger.exception("Unable to check for database updates")
-                status["message"] = "Unable to check for database updates"
-                status["error"] = "remote_check_failed"
-                status["update_available"] = "unknown"
-                return status
+                logger.exception("Unable to open %s databases", PROVIDER_NAMES[provider])
+                result = self._result("Unable to open the new databases", "activation_failed")
 
-            status["remote_version"] = remote_version
-
-            if not self._is_remote_newer(local_version, remote_version):
-                status["update_available"] = "no"
-                status["message"] = "Databases are already up to date"
-                status["error"] = None
-                return status
-
-            result = self._install_provider(provider)
-            result["remote_version"] = remote_version
+        if result is None:
+            result = self._result("Database update completed")
             result["update_available"] = "no"
-            result["message"] = "Database update completed"
-            return result
-        finally:
-            self._busy = False
+        else:
+            result["update_available"] = "yes"
+        result["remote_version"] = remote_version
+        return result
 
     @staticmethod
     def _is_remote_newer(

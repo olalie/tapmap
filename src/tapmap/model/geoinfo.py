@@ -1,19 +1,13 @@
-"""Enrich connection records with GeoIP and ASN data from MMDB databases.
+"""Enrich connection records with GeoIP and ASN data from one MMDB database pair.
 
-Supported files in the configured data_dir:
-- GeoLite2-City.mmdb / GeoLite2-ASN.mmdb
-- DBIP-City.mmdb / DBIP-ASN.mmdb
-
-When database files are missing or cannot be opened, run in best-effort mode and
-return None for unavailable fields.
+Without an open pair, lookups return None for all fields.
 """
 
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, TypedDict
+from typing import Any, Final, Literal, TypedDict
 
 import maxminddb
 
@@ -40,93 +34,72 @@ _EMPTY_RESULT: Final[GeoResult] = {
 }
 
 
-@dataclass(frozen=True)
-class GeoDbPaths:
-    """Store file paths for the MaxMind databases."""
-
-    city_db: Path
-    asn_db: Path
-
-
 class GeoInfo:
-    """Enrich connection dictionaries with best-effort GeoIP and ASN data.
+    """Enrich connection dictionaries with GeoIP and ASN data from one open pair.
 
-    Run without databases, cache lookups per IP (LRU), and support reload when
-    .mmdb files appear on disk.
+    Start without readers, cache lookups per IP (LRU), open readers through `reload`,
+    and close them through `close`.
     """
 
-    CITY_DB_NAME: Final[str] = "GeoLite2-City.mmdb"
-    ASN_DB_NAME: Final[str] = "GeoLite2-ASN.mmdb"
-    DBIP_CITY_DB_NAME: Final[str] = "DBIP-City.mmdb"
-    DBIP_ASN_DB_NAME: Final[str] = "DBIP-ASN.mmdb"
-
-    def __init__(
-        self,
-        data_dir: Path,
-        *,
-        cache_size: int = 10_000,
-        silent: bool = True,
-    ) -> None:
-        """Initialize GeoInfo.
+    def __init__(self, *, cache_size: int = 10_000) -> None:
+        """Initialize GeoInfo without open readers.
 
         Args:
-            data_dir: Directory containing GeoLite2 .mmdb files.
             cache_size: Maximum number of IP lookup results kept in memory.
-            silent: When False, raise on database open errors.
         """
         self._cache_size = max(0, int(cache_size))
-        self._silent = bool(silent)
-
-        data_dir = Path(data_dir)
-        self._paths = GeoDbPaths(
-            city_db=data_dir / self.CITY_DB_NAME,
-            asn_db=data_dir / self.ASN_DB_NAME,
-        )
-
+        self._provider: Literal["maxmind", "dbip", "none"] = "none"
         self._city_reader: maxminddb.Reader | None = None
         self._asn_reader: maxminddb.Reader | None = None
         self._ip_cache: OrderedDict[str, GeoResult] = OrderedDict()
-        self._open_readers()
 
     @property
-    def paths(self) -> GeoDbPaths:
-        """Return configured database file paths."""
-        return self._paths
+    def provider(self) -> Literal["maxmind", "dbip", "none"]:
+        """Return the provider of the open readers, or "none"."""
+        return self._provider
 
     @property
     def enabled(self) -> bool:
-        """Return True if at least one database is available."""
-        return self.city_enabled or self.asn_enabled
+        """Return True when a database pair is open."""
+        return self._provider != "none"
 
-    @property
-    def city_enabled(self) -> bool:
-        """Return True when the City database is open (lat/lon, city, country)."""
-        return self._city_reader is not None
+    def reload(
+        self,
+        *,
+        provider: Literal["maxmind", "dbip"],
+        city_db: Path,
+        asn_db: Path,
+    ) -> None:
+        """Replace the open readers with readers for one provider's City and ASN files.
 
-    @property
-    def asn_enabled(self) -> bool:
-        """Return True when the ASN database is open (asn, asn_org)."""
-        return self._asn_reader is not None
+        Clear cached lookups on success.
 
-    def reload(self) -> bool:
-        """Reopen database readers and clear cached lookups.
-
-        Returns:
-            True if at least one database is available after reload.
+        Raises:
+            OSError, maxminddb.InvalidDatabaseError: A file cannot be opened. The
+                current readers, provider and cache stay unchanged.
         """
+        city_reader = maxminddb.open_database(city_db)
+        try:
+            asn_reader = maxminddb.open_database(asn_db)
+        except BaseException:
+            city_reader.close()
+            raise
+
         self.close()
-        self._ip_cache.clear()
-        self._open_readers()
-        return self.enabled
+        self._city_reader = city_reader
+        self._asn_reader = asn_reader
+        self._provider = provider
 
     def close(self) -> None:
-        """Close any open MaxMind DB readers."""
+        """Close the open readers, set the provider to "none", and clear cached lookups."""
         if self._city_reader is not None:
             self._city_reader.close()
             self._city_reader = None
         if self._asn_reader is not None:
             self._asn_reader.close()
             self._asn_reader = None
+        self._provider = "none"
+        self._ip_cache.clear()
 
     def __enter__(self) -> GeoInfo:
         """Return self for use as a context manager."""
@@ -193,35 +166,6 @@ class GeoInfo:
 
         self._ip_cache_put(ip, result)
         return result
-
-    def _open_readers(self) -> None:
-        """Open database readers if files exist."""
-        self._city_reader = None
-        self._asn_reader = None
-
-        try:
-            for city_path in (
-                self._paths.city_db,
-                self._paths.city_db.with_name(self.DBIP_CITY_DB_NAME),
-            ):
-                if city_path.is_file():
-                    self._city_reader = maxminddb.open_database(city_path)
-                    break
-        except Exception:
-            if not self._silent:
-                raise
-
-        try:
-            for asn_path in (
-                self._paths.asn_db,
-                self._paths.asn_db.with_name(self.DBIP_ASN_DB_NAME),
-            ):
-                if asn_path.is_file():
-                    self._asn_reader = maxminddb.open_database(asn_path)
-                    break
-        except Exception:
-            if not self._silent:
-                raise
 
     def _fill_city(self, ip: str, result: GeoResult) -> None:
         """Fill city-related fields into result if available."""

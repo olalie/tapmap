@@ -31,10 +31,11 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Final
 
 import dash
 import psutil
@@ -44,7 +45,9 @@ from werkzeug.serving import make_server
 
 from tapmap import __version__
 from tapmap.geodb import GeoDbService
-from tapmap.geodb.service import GeoDbResponse
+from tapmap.geodb.maxmind import InvalidCredentialsError
+from tapmap.geodb.runner import GeoDbAction, GeoDbRunner
+from tapmap.geodb.service import ActivatePair, GeoDbPair, GeoDbResponse
 from tapmap.history_backup import backup_corrupt_file
 from tapmap.insights_persistence import (
     build_daily_report as persist_build_daily_report,
@@ -83,13 +86,13 @@ from tapmap.state.poll import (
 )
 from tapmap.state.significance import SignificanceHistory
 from tapmap.state.significant_connections import SignificantConnections
-from tapmap.state.status_cache import StatusCache
+from tapmap.state.status_cache import StatusCache, StatusCounts
 from tapmap.state.status_line import render_status_text
 from tapmap.state.unmapped_state import UnmappedState
 from tapmap.ui.daily_activity_report_view import render_daily_activity_report
 from tapmap.ui.insights_log_view import render_insights_log
 from tapmap.ui.insights_view import render_insights_entry_detail, render_insights_panel
-from tapmap.ui.layout_view import render_layout
+from tapmap.ui.layout_view import render_geo_attribution, render_layout
 from tapmap.ui.map_view import MapUI
 from tapmap.ui.modal_view import ModalTextBuilder
 from tapmap.ui.service_point_view import ServicePointViewBuilder
@@ -126,18 +129,7 @@ APP_META: Final[AppMeta] = AppMeta(
 POLLER_JOIN_TIMEOUT_S: Final[float] = 8.0
 SHUTDOWN_LOCK_TIMEOUT_S: Final[float] = 0.5
 
-class GeoDbEvent(TypedDict):
-    """GeoDB action and response payload for UI rendering."""
 
-    action: Literal[
-        "install_maxmind",
-        "install_dbip",
-        "update",
-        "recheck",
-    ]
-    response: GeoDbResponse
-    
-    
 class TapMap:
     """Coordinate Dash callbacks, model polling, and UI state."""
 
@@ -198,7 +190,7 @@ class TapMap:
         self.unmapped_state = UnmappedState(
             cache_retention_min=self.runtime.cache_retention_min
         )
-        self._status_cache = StatusCache()
+        self._status_cache = StatusCache(cache_retention_min=self.runtime.cache_retention_min)
         # Technical details setting the current ui_view was built with, so a
         # setting change can trigger an immediate rebuild instead of waiting for
         # the next poll.
@@ -210,15 +202,19 @@ class TapMap:
             self.runtime.meta.author,
         )
         self.geodb = GeoDbService(self.runtime)
+        self.geodb_runner = GeoDbRunner()
+        # Cached: rendering the GeoDB modal never reads the keyring.
+        self._has_maxmind_credentials = self._stored_maxmind_credentials_exist()
 
         self.model = Model(
             netinfo=NetInfo(),
-            geoinfo=GeoInfo(data_dir=self.runtime.geo_data_dir),
+            geoinfo=GeoInfo(),
             appinfo=AppInfo(
                 security_extensions_dir=self.runtime.security_extensions_dir,
                 is_docker=self.runtime.is_docker,
             ),
         )
+        self._open_selected_geodb_pair()
 
         self._public_ip_cached: str | None = None
         self._auto_geo_cached: dict[str, Any] = {}
@@ -288,8 +284,7 @@ class TapMap:
             notification_learning_days=self.runtime.notification_learning_days,
         )
 
-        start_fig = self.ui.create_figure(([], self.my_location))
-        self.app.layout = self._build_layout(start_fig)
+        self.app.layout = self._build_layout
         self._register_callbacks()
         self._poll_count = 0
         self._modal_count = 0
@@ -307,15 +302,20 @@ class TapMap:
     def _modal_overlay_class(is_open: bool) -> str:
         return "modal-overlay is-open" if is_open else "modal-overlay"
 
-    def _build_layout(self, start_fig: Any) -> html.Div:
-        geo_status = self.geodb.local_status()
-        geo_ready = geo_status["provider"] != "none"
+    def _build_layout(self) -> html.Div:
+        """Build the page layout from the current application state."""
+        geodb_state = self.geodb_runner.state()
         initial_modal_state: dict[str, Any] | None = None
-        if not geo_ready:
+        if self.model.geoinfo.provider == "none":
+            event = geodb_state["event"]
+            # Start at the last result, e.g. a failed initial install, so the page shows it.
+            checked_at = event["response"]["checked_at"] if event else None
+            opened_at = checked_at or datetime.now().isoformat()
             initial_modal_state = {
                 "screen": self.SCR_GEODB_MANAGEMENT,
-                "t": datetime.now().isoformat(),
-                "payload": {"startup_required": True},
+                "t": opened_at,
+                # Closed automatically once an operation opens a pair (modal_controller).
+                "payload": {"is_startup": True},
             }
 
         initial_modal_open = bool(initial_modal_state)
@@ -333,23 +333,19 @@ class TapMap:
             initial_autostart_disabled = initial_decision.click_action == ClickAction.NONE
 
         if initial_modal_state is not None:
-            geo_path = str(self.runtime.geo_data_dir)
-            initial_body_children = self._as_children(
-                self.modal_text.geodb_management(
-                    status=geo_status,
-                    geo_data_dir=geo_path,
-                    is_docker=self.runtime.is_docker,
-                )
+            initial_body_children = self._geodb_management_children(
+                geodb_state, initial_modal_state["t"], str(self.runtime.geo_data_dir)
             )
             initial_body_class = self._class_for_modal_screen(self.SCR_GEODB_MANAGEMENT)
 
         return render_layout(
             app_name=self.runtime.meta.name,
-            start_fig=start_fig,
+            start_fig=self.ui.create_figure(([], self.my_location)),
             graph_config=self.graph_config,
             poll_interval_ms=POLL_INTERVAL_MS,
-            status_cache_store=StatusCache().to_store(),
+            status_cache_store=StatusCounts(sock=0, serv=0, map=0, unm=0, loc=0),
             initial_modal_state=initial_modal_state,
+            initial_geodb_state=geodb_state,
             initial_modal_open=initial_modal_open,
             initial_body_children=initial_body_children,
             initial_body_class=initial_body_class,
@@ -395,6 +391,10 @@ class TapMap:
         return "OFF"
 
     def _resolve_my_location(self) -> list[LonLat]:
+        """Return this host's location from the override, fixed setting, or GeoIP lookup.
+
+        Return an empty list when no location is available.
+        """
         if self.runtime.location_override is not None:
             return [self.runtime.location_override]
 
@@ -405,7 +405,7 @@ class TapMap:
             return []
 
         if MY_LOCATION == "auto":
-            if not getattr(self.model.geoinfo, "city_enabled", False):
+            if not self.model.geoinfo.enabled:
                 self._public_ip_cached = None
                 self._auto_geo_cached = {}
                 return []
@@ -429,13 +429,15 @@ class TapMap:
         return []
 
     def _build_runtime_info(self) -> dict[str, Any]:
+        """Return runtime values for About and diagnostics."""
         geo_status = self.geodb.local_status()
+        geo_provider = self.model.geoinfo.provider
         mqtt_config = load_mqtt_config(mqtt_config_path(self.runtime.app_data_dir))
         return {
             "poll_interval_ms": POLL_INTERVAL_MS,
             "coord_precision": COORD_PRECISION,
             "zoom_near_km": ZOOM_NEAR_KM,
-            "geoinfo_enabled": bool(getattr(self.model.geoinfo, "city_enabled", False)),
+            "geoinfo_enabled": self.model.geoinfo.enabled,
             "geo_data_dir": str(self.runtime.geo_data_dir),
             "app_data_dir": str(self.runtime.app_data_dir),
             "run_dir": str(self.runtime.run_dir),
@@ -457,8 +459,13 @@ class TapMap:
             "launch_browser": self.runtime.launch_browser,
             "cache_retention_min": self.runtime.cache_retention_min,
             "is_docker": self.runtime.is_docker,
-            "geo_provider": geo_status["provider"],
-            "geo_database_date": geo_status["local_display_date"],
+            "geo_provider": geo_provider,
+            # The disk date describes the open readers only when both name the same provider.
+            "geo_database_date": (
+                geo_status["local_display_date"]
+                if geo_status["provider"] == geo_provider
+                else None
+            ),
             "notification_learning_days": self.runtime.notification_learning_days,
             "desktop_notifications_available": self.desktop_notification_channel is not None,
             "mqtt_configured": mqtt_config is not None,
@@ -469,69 +476,116 @@ class TapMap:
             "dash_version": getattr(dash, "__version__", "-"),
         }
 
-    def _reload_geodb_runtime(self) -> bool:
-        """Reload GeoDB readers and refresh runtime state."""
-        geo_status = self.geodb.recheck()
-        with self._model_lock:
-            ok = self.model.geoinfo.reload()
-            is_geoinfo_enabled = self.model.geoinfo.enabled
-        geo_ready = (
-            geo_status["provider"] != "none"
-            and is_geoinfo_enabled
-        )
+    def _open_selected_geodb_pair(self) -> bool:
+        """Open the disk-selected GeoIP pair, or close the readers without one.
 
-        if not ok or not geo_ready:
+        Keep the current readers when the selected pair cannot be opened.
+
+        Returns:
+            True when the open readers match the disk selection.
+        """
+        pair = self.geodb.selected_pair()
+        if pair is None:
+            with self._model_lock:
+                self.model.geoinfo.close()
+            return True
+        try:
+            self._activate_geodb_pair(pair)
+        except Exception:
+            self.logger.exception("Unable to open GeoIP databases")
             return False
-
-        self.my_location = self._resolve_my_location()
         return True
 
-    def _reload_after_geodb_operation(
-        self,
-        response: GeoDbResponse,
-    ) -> GeoDbResponse:
-        """Reload runtime readers after successful GeoDB operations."""
-        # New MMDB files are not used until runtime readers are reloaded.
-        if (
-            response.get("error") is None
-            and not self._reload_geodb_runtime()
-        ):
-            response["error"] = "reload_failed"
-            response["message"] = (
-                f'{response.get("message", "")} '
-                "Runtime reload failed."
-            ).strip()
+    def _activate_geodb_pair(self, pair: GeoDbPair) -> None:
+        """Activate pair in the GeoIP readers; raise and keep the current readers on failure."""
+        with self._model_lock:
+            self.model.geoinfo.reload(
+                provider=pair.provider,
+                city_db=pair.city_db,
+                asn_db=pair.asn_db,
+            )
 
+    def _run_geodb_pair_operation(
+        self, operation: Callable[[ActivatePair], GeoDbResponse]
+    ) -> GeoDbResponse:
+        """Run a GeoDB operation that activates a pair, and return its response.
+
+        After a successful activation, open the disk-selected pair when it differs
+        from the open readers, then resolve my location again.
+        """
+        is_activated = False
+
+        def activate(pair: GeoDbPair) -> None:
+            """Activate pair and record the activation."""
+            nonlocal is_activated
+            self._activate_geodb_pair(pair)
+            is_activated = True
+
+        response = operation(activate)
+        if is_activated:
+            selected = self.geodb.selected_pair()
+            selected_provider = selected.provider if selected is not None else "none"
+            if selected_provider != self.model.geoinfo.provider:
+                self._open_selected_geodb_pair()
+            self.my_location = self._resolve_my_location()
         return response
-    
-    def _handle_geo_install_dbip(self) -> GeoDbResponse:
-        return self._reload_after_geodb_operation(
-            self.geodb.install("dbip")
+
+    def _auto_install_dbip(self) -> None:
+        """Install DB-IP Lite if no valid database pair exists; return when it has finished."""
+        if self.geodb.selected_pair() is not None:
+            return
+        self.logger.info("No valid GeoIP database pair found; installing DB-IP Lite")
+        self.geodb_runner.run(
+            "install_dbip", lambda: self._run_geodb_operation(self._handle_geo_install_dbip)
         )
 
-    def _resolve_maxmind_install_credentials(
+    def _handle_geo_install_dbip(self) -> GeoDbResponse:
+        """Install DB-IP Lite or switch to it."""
+        return self._run_geodb_pair_operation(lambda activate: self.geodb.install("dbip", activate))
+
+    def _resolve_maxmind_credentials(
         self,
         account_id: Any,
         license_key: Any,
     ) -> tuple[str, str]:
-        """Resolve MaxMind credentials using UI values first, then stored values."""
+        """Resolve MaxMind credentials, preferring entered values over stored values."""
         ui_account_id = account_id.strip() if isinstance(account_id, str) else ""
         ui_license_key = license_key.strip() if isinstance(license_key, str) else ""
+        if ui_account_id and ui_license_key:
+            return ui_account_id, ui_license_key
 
         stored_account_id, stored_license_key = self.geodb.maxmind.stored_credentials()
         resolved_account_id = ui_account_id or (stored_account_id or "")
         resolved_license_key = ui_license_key or (stored_license_key or "")
         return resolved_account_id, resolved_license_key
 
-    def _handle_geo_install_maxmind(
+    def _stored_maxmind_credentials_exist(self) -> bool:
+        """Return True when complete MaxMind credentials are stored; False when unreadable."""
+        try:
+            return self.geodb.maxmind.credentials_exist()
+        except Exception:
+            # No keyring backend on some Linux desktops; TapMap must still start.
+            self.logger.warning("Unable to read stored MaxMind credentials", exc_info=True)
+            return False
+
+    def _validate_and_store_maxmind_credentials(
         self,
         account_id: Any,
         license_key: Any,
-    ) -> GeoDbResponse:
-        account_id_text, license_key_text = self._resolve_maxmind_install_credentials(
-            account_id,
-            license_key,
-        )
+    ) -> GeoDbResponse | None:
+        """Validate and store MaxMind credentials; return an error response on failure."""
+        try:
+            account_id_text, license_key_text = self._resolve_maxmind_credentials(
+                account_id,
+                license_key,
+            )
+
+        except Exception:
+            self.logger.exception("Unable to read stored MaxMind credentials")
+            status = self.geodb.local_status()
+            status["message"] = "Unable to read stored MaxMind credentials"
+            status["error"] = "credential_read_failed"
+            return status
 
         try:
             self.geodb.maxmind.validate_credentials(
@@ -539,10 +593,16 @@ class TapMap:
                 license_key_text,
             )
 
-        except ValueError as exc:
+        except InvalidCredentialsError as exc:
             status = self.geodb.local_status()
             status["message"] = str(exc)
             status["error"] = "credentials_invalid"
+            return status
+
+        except ValueError as exc:
+            status = self.geodb.local_status()
+            status["message"] = str(exc)
+            status["error"] = "credentials_check_failed"
             return status
 
         try:
@@ -558,30 +618,83 @@ class TapMap:
             status["error"] = "credential_store_failed"
             return status
 
-        return self._reload_after_geodb_operation(
-            self.geodb.install("maxmind")
+        self._has_maxmind_credentials = True
+        return None
+
+    def _handle_geo_install_maxmind(
+        self,
+        account_id: Any,
+        license_key: Any,
+    ) -> GeoDbResponse:
+        """Validate and store MaxMind credentials, then install MaxMind GeoLite2 or switch to it."""
+        error_status = self._validate_and_store_maxmind_credentials(account_id, license_key)
+        if error_status is not None:
+            return error_status
+
+        return self._run_geodb_pair_operation(
+            lambda activate: self.geodb.install("maxmind", activate)
         )
-    
-    def _handle_geo_update(self) -> GeoDbResponse:
-        return self._reload_after_geodb_operation(
-            self.geodb.update()
+
+    def _handle_geo_update(self, account_id: Any, license_key: Any) -> GeoDbResponse:
+        """Update the disk-selected provider's databases.
+
+        With MaxMind open and credentials entered, validate and store them first.
+        """
+        has_entered_credentials = any(
+            isinstance(value, str) and value.strip() for value in (account_id, license_key)
         )
-    
+        if self.model.geoinfo.provider == "maxmind" and has_entered_credentials:
+            error_status = self._validate_and_store_maxmind_credentials(account_id, license_key)
+            if error_status is not None:
+                return error_status
+
+        return self._run_geodb_pair_operation(self.geodb.update)
+
     def _handle_geo_recheck(self) -> GeoDbResponse:
-        return self._reload_after_geodb_operation(
-            self.geodb.recheck()
-        )
+        """Open the disk-selected pair, or close the readers without one, and report status."""
+        is_open = self._open_selected_geodb_pair()
+        if is_open:
+            self.my_location = self._resolve_my_location()
+        status = self.geodb.recheck()
+        if not is_open:
+            status["message"] = "Databases could not be loaded"
+            status["error"] = "reload_failed"
+        return status
+
+    def _run_geodb_operation(self, handler: Callable[[], GeoDbResponse]) -> GeoDbResponse:
+        """Run a GeoDB operation and handle unexpected errors."""
+        try:
+            return handler()
+        except Exception:
+            self.logger.exception("GeoDB operation failed")
+            status = self.geodb.local_status()
+            status["message"] = "GeoDB operation failed"
+            status["error"] = "operation_failed"
+            return status
+
+    def _start_geodb_operation(
+        self, action: GeoDbAction, handler: Callable[[], GeoDbResponse]
+    ) -> dict[str, Any]:
+        """Start handler on the GeoDB runner and return the runner state for the browser.
+
+        Recheck runs in the caller's thread; other operations run in the background.
+        When another operation is running, start nothing and return the current state.
+        """
+        start = self.geodb_runner.run if action == "recheck" else self.geodb_runner.start
+        start(action, lambda: self._run_geodb_operation(handler))
+        return self.geodb_runner.state()
    
     def _handle_clear_cache(
         self, status_cache: StatusCache, technical_details_enabled: bool
     ) -> tuple[Any, Any, Any, Any, Any]:
-        """Reset connection and unmapped state without observing the monitored system."""
+        """Reset the caches and CACHE counters without observing the monitored system."""
         status_cache.clear()
         cache = self.connection_state.clear()
         self.unmapped_state.clear()
         view = self.view_builder.build_view_from_cache(cache, technical_details_enabled)
         flash = self._flash("Clearing cache...", self.MIN_FLASH_S)
-        return no_update, status_cache.to_store(), view, flash, no_update
+        counts = status_cache.counts(mapped_cache=cache, unmapped_cache=self.unmapped_state.cache)
+        return no_update, counts, view, flash, no_update
 
     def poll_once(self) -> None:
         """Observe connections once, update shared state, and publish the completed poll.
@@ -625,7 +738,11 @@ class TapMap:
         insights_data, notifiable_events = self.connection_analyzer.analyze(items)
         notifiable_copies = [dict(event) for event in notifiable_events]
         self._refresh_pending_app_verifications()
-        self._status_cache.update(items)
+        self._status_cache.update(
+            items,
+            mapped_cache=self.connection_state.cache,
+            unmapped_cache=self.unmapped_state.cache,
+        )
 
         self._latest_snapshot = snap
         self._latest_insights = insights_data
@@ -647,7 +764,13 @@ class TapMap:
             self.connection_state.cache, technical_details_enabled
         )
         insights_data = self._latest_insights if self._latest_insights is not None else no_update
-        return snapshot, self._status_cache.to_store(), view, insights_data
+        return snapshot, self._status_counts(), view, insights_data
+
+    def _status_counts(self) -> StatusCounts:
+        """Return the CACHE counters for the current caches. Caller holds _state_lock."""
+        return self._status_cache.counts(
+            mapped_cache=self.connection_state.cache, unmapped_cache=self.unmapped_state.cache
+        )
 
     def _refresh_pending_app_verifications(self) -> None:
         """Backfill completed AppInfo verification results without starting new AppInfo work."""
@@ -737,24 +860,18 @@ class TapMap:
         # Reset includes geo.fitbounds; pan and zoom omit it while the figure leaves it unset.
         return isinstance(relayout_data, dict) and "geo.fitbounds" in relayout_data
 
-    @staticmethod
     def _startup_geodb_modal_should_close(
-        modal_state: dict[str, Any] | None,
-        snapshot: Any,
+        self, modal_state: dict[str, Any] | None, geodb_state: Any
     ) -> bool:
-        """Return True when the startup GeoDB modal should close after a successful install."""
-        if not isinstance(modal_state, dict):
-            return False
-
-        payload = modal_state.get("payload")
-        payload_data = payload if isinstance(payload, dict) else {}
-        if not bool(payload_data.get("startup_required", False)):
-            return False
-
-        snapshot_data = snapshot if isinstance(snapshot, dict) else {}
-        snapshot_runtime_info = snapshot_data.get("runtime_info")
-        runtime_info = snapshot_runtime_info if isinstance(snapshot_runtime_info, dict) else {}
-        return bool(runtime_info.get("geoinfo_enabled", False))
+        """Return whether the startup GeoDB modal should close."""
+        payload = modal_state.get("payload") if isinstance(modal_state, dict) else None
+        is_startup = isinstance(payload, dict) and payload.get("is_startup") is True
+        state = geodb_state if isinstance(geodb_state, dict) else {}
+        return (
+            is_startup
+            and state.get("running_action") is None
+            and self.model.geoinfo.provider != "none"
+        )
 
     def _render_modal(
         self,
@@ -762,7 +879,7 @@ class TapMap:
         snapshot: Any,
         ui_view: Any,
         geo_path: str,
-        geodb_event: dict[str, Any] | None,
+        geodb_state: dict[str, Any] | None,
         technical_details_enabled: bool,
         notifications_enabled: bool,
     ) -> tuple[list[Any], str]:
@@ -778,15 +895,7 @@ class TapMap:
             return [], "modal-body"
 
         if screen == self.SCR_GEODB_MANAGEMENT:
-            children = self._as_children(
-                self.modal_text.geodb_management(
-                    status=self.geodb.local_status(),
-                    geo_data_dir=geo_path,
-                    is_docker=self.runtime.is_docker,
-                    geodb_event=geodb_event,
-                    modal_opened_at=modal_opened_at,
-                )
-            )
+            children = self._geodb_management_children(geodb_state, modal_opened_at, geo_path)
             return children, self._class_for_modal_screen(screen)
 
         if screen == "map_click":
@@ -891,26 +1000,47 @@ class TapMap:
 
         return [], "modal-body"
 
+    def _geodb_management_children(
+        self,
+        geodb_state: dict[str, Any] | None,
+        modal_opened_at: str | None,
+        geo_data_dir: str,
+    ) -> list[Any]:
+        """Return the GeoDB management screen for the runner state in the browser."""
+        state = geodb_state if isinstance(geodb_state, dict) else {}
+        return self._as_children(
+            self.modal_text.geodb_management(
+                status=self.geodb.local_status(),
+                runtime_provider=self.model.geoinfo.provider,
+                has_maxmind_credentials=self._has_maxmind_credentials,
+                geo_data_dir=geo_data_dir,
+                is_docker=self.runtime.is_docker,
+                geodb_event=state.get("event"),
+                running_action=state.get("running_action"),
+                modal_opened_at=modal_opened_at,
+            )
+        )
+
     def _render_geodb_status(
         self,
-        geodb_event_data: dict[str, Any] | None,
+        geodb_state: dict[str, Any] | None,
         modal_state_data: dict[str, Any] | None,
     ) -> list[Any] | None:
-        """Return GeoDB content, or None when its management screen is not open."""
+        """Return GeoDB content, or None when its management screen is not open.
+
+        Return None also when the startup modal is closing.
+        """
         if not isinstance(modal_state_data, dict):
             return None
 
         if modal_state_data.get("screen") != self.SCR_GEODB_MANAGEMENT:
             return None
 
-        return self._as_children(
-            self.modal_text.geodb_management(
-                status=self.geodb.local_status(),
-                geo_data_dir=str(self.runtime.geo_data_dir),
-                is_docker=self.runtime.is_docker,
-                geodb_event=geodb_event_data,
-                modal_opened_at=modal_state_data.get("t"),
-            )
+        if self._startup_geodb_modal_should_close(modal_state_data, geodb_state):
+            return None
+
+        return self._geodb_management_children(
+            geodb_state, modal_state_data.get("t"), str(self.runtime.geo_data_dir)
         )
 
     def _register_callbacks(self) -> None:
@@ -1151,7 +1281,7 @@ class TapMap:
 
     def _register_geodb_callbacks(self) -> None:
         @self.app.callback(
-            Output("geodb_event", "data"),
+            Output("geodb_state", "data"),
             Input("btn_install_dbip", "n_clicks", allow_optional=True),
             Input("btn_install_maxmind", "n_clicks", allow_optional=True),
             Input("btn_update_databases", "n_clicks", allow_optional=True),
@@ -1173,38 +1303,54 @@ class TapMap:
             check_clicks: int | None,
             account_id: str | None,
             license_key: str | None,
-        ) -> GeoDbEvent:
+        ) -> dict[str, Any]:
+            """Start the requested GeoDB operation and return the runner state."""
             trigger = ctx.triggered_id
 
             if trigger == "btn_install_dbip":
                 if not install_dbip_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_install_dbip()
-                return {"action": "install_dbip", "response": response}
+                return self._start_geodb_operation("install_dbip", self._handle_geo_install_dbip)
 
             if trigger == "btn_install_maxmind":
                 if not install_maxmind_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_install_maxmind(account_id, license_key)
-                return {"action": "install_maxmind", "response": response}
+                return self._start_geodb_operation(
+                    "install_maxmind",
+                    lambda: self._handle_geo_install_maxmind(account_id, license_key),
+                )
 
             if trigger == "btn_update_databases":
                 if not update_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_update()
-                return {"action": "update", "response": response}
+                return self._start_geodb_operation(
+                    "update", lambda: self._handle_geo_update(account_id, license_key)
+                )
 
             if trigger == "btn_check_databases":
                 if not check_clicks:
                     raise PreventUpdate
 
-                response = self._handle_geo_recheck()
-                return {"action": "recheck", "response": response}
-    
+                return self._start_geodb_operation("recheck", self._handle_geo_recheck)
+
             raise PreventUpdate
+
+        @self.app.callback(
+            Output("geodb_state", "data", allow_duplicate=True),
+            Input("tick_model", "n_intervals"),
+            State("geodb_state", "data"),
+            prevent_initial_call=True,
+        )
+        def refresh_geodb_state(_tick_n: int, geodb_state_data: Any) -> dict[str, Any]:
+            """Publish the runner state when it has changed since the browser last received it."""
+            state = self.geodb_runner.state()
+            data = geodb_state_data if isinstance(geodb_state_data, dict) else {}
+            if data.get("version") == state["version"]:
+                raise PreventUpdate
+            return state
         
     def _register_os_callbacks(self) -> None:
         @self.app.callback(
@@ -1266,8 +1412,8 @@ class TapMap:
             filename = f"tapmap-cache-{now.strftime('%Y-%m-%d_%H-%M-%S')}.txt"
             header = f"TapMap Cache Export\nGenerated: {now.strftime('%Y-%m-%d %H:%M:%S')}"
             with self._state_lock:
-                text = self._status_cache.format_ui_cache_text(
-                    self.connection_state.cache, header=header
+                text = StatusCache.format_ui_cache_text(
+                    self.connection_state.cache, self._status_counts(), header=header
                 )
             return dcc.send_string(text, filename)
 
@@ -1557,12 +1703,13 @@ class TapMap:
             Output("modal_body", "className"),
             Output("modal_content_request", "data"),
             Input("modal_state", "data"),
-            State("geodb_event", "data"),
-            prevent_initial_call=False,
+            State("geodb_state", "data"),
+            # The layout function already renders the page-load modal.
+            prevent_initial_call=True,
         )
         def modal_shell(
             modal_state_data: Any,
-            geodb_event_data: Any,
+            geodb_state_data: Any,
         ):
             """Open or close the modal and show its loading state."""
             is_open = isinstance(modal_state_data, dict)
@@ -1588,7 +1735,7 @@ class TapMap:
 
             content_request = {
                 "modal_state": modal_state_data,
-                "geodb_event": geodb_event_data,
+                "geodb_state": geodb_state_data,
             }
 
             return overlay_class, [placeholder], body_class, content_request
@@ -1615,7 +1762,7 @@ class TapMap:
                 raise PreventUpdate
 
             modal_state_data = content_request.get("modal_state")
-            geodb_event_data = content_request.get("geodb_event")
+            geodb_state_data = content_request.get("geodb_state")
             geo_path = str(self.runtime.geo_data_dir)
 
             with self._state_lock:
@@ -1624,7 +1771,7 @@ class TapMap:
                     snapshot,
                     ui_view,
                     geo_path,
-                    geodb_event_data,
+                    geodb_state_data,
                     bool(technical_details_data),
                     bool(notifications_data),
                 )
@@ -1634,16 +1781,16 @@ class TapMap:
         @self.app.callback(
             # GeoDB operations manage their own loading state.
             Output("modal_body", "children", allow_duplicate=True),
-            Input("geodb_event", "data"),
+            Input("geodb_state", "data"),
             State("modal_state", "data"),
             prevent_initial_call=True,
         )
         def geodb_status_renderer(
-            geodb_event_data: Any,
+            geodb_state_data: Any,
             modal_state_data: Any,
         ) -> list[Any]:
-            """Refresh the open GeoDB management screen after an operation."""
-            children = self._render_geodb_status(geodb_event_data, modal_state_data)
+            """Refresh the open GeoDB management screen when the runner state changes."""
+            children = self._render_geodb_status(geodb_state_data, modal_state_data)
 
             if children is None:
                 raise PreventUpdate
@@ -1688,6 +1835,7 @@ class TapMap:
                 "n_clicks",
             ),
             Input("key_action", "data"),
+            Input("geodb_state", "data"),
             State("modal_state", "data"),
             State("open_ports_prefs", "data"),
             State("selected_country", "data"),
@@ -1712,6 +1860,7 @@ class TapMap:
             _sc_back_clicks: int | None,
             _insights_entry_clicks: list[int],
             key_action: Any,
+            geodb_state_data: Any,
             modal_state_data: Any,
             open_ports_prefs_data: Any,
             selected_country: Any,
@@ -1724,6 +1873,11 @@ class TapMap:
        
             if trigger == "btn_close":
                 return None
+
+            if trigger == "geodb_state":
+                if self._startup_geodb_modal_should_close(current_state, geodb_state_data):
+                    return None
+                raise PreventUpdate
 
             is_open = current_state is not None
             action = None
@@ -1879,16 +2033,18 @@ class TapMap:
         )
         def render_status(
             snapshot: Any,
-            status_cache_data: Any,
+            status_cache_data: StatusCounts,
             status_flash: Any,
-        ) -> str:
-            return render_status_text(
+        ) -> list[Any]:
+            """Render the status text, or a flash message, and the GeoIP attribution."""
+            text = render_status_text(
                 snapshot=snapshot,
                 status_cache_data=status_cache_data,
                 status_flash=status_flash,
                 myloc_label=self._myloc_label(),
                 to_int=self._to_int,
             )
+            return [html.Span(text), render_geo_attribution(self.model.geoinfo.provider)]
 
     def _register_insights_callbacks(self) -> None:
         @self.app.callback(
@@ -1967,7 +2123,10 @@ class TapMap:
             self._open_browser(url)
 
     def run(self) -> None:
-        """Bind the server, start the poller, launch the local UI, and block until shutdown."""
+        """Bind the server, start the poller, launch the local UI, and block until shutdown.
+
+        Without a valid GeoIP pair, the poller installs DB-IP Lite before its first poll.
+        """
         host = self.runtime.server_host
         port = self.runtime.server_port
         url = self._server_url()
@@ -1986,7 +2145,10 @@ class TapMap:
 
         server = make_server(host, port, self.app.server)
         self._poller_thread = start_poller_thread(
-            self.poll_once, POLL_INTERVAL_MS / 1000, self.lifecycle
+            self.poll_once,
+            POLL_INTERVAL_MS / 1000,
+            self.lifecycle,
+            before_first_poll=self._auto_install_dbip,
         )
 
         if icon is not None:

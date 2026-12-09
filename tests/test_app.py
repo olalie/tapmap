@@ -15,13 +15,18 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import dash
+import keyring
+import keyring.errors
 import pytest
 from dash import html
 from dash._callback_context import context_value
 from dash._utils import AttributeDict
+from dash.exceptions import PreventUpdate
 
 from tapmap import app as app_module
 from tapmap.app import APP_META, TapMap
+from tapmap.geodb.maxmind import InvalidCredentialsError
+from tapmap.geodb.service import ActivatePair, GeoDbPair, GeoDbResponse
 from tapmap.lifecycle import start_poller_thread
 from tapmap.model.appinfo import ApplicationMetadata, VerificationStatus
 from tapmap.mqtt_config import MqttConfig, mqtt_config_path, save_mqtt_config
@@ -122,15 +127,22 @@ def _unmapped_candidate(**overrides: object) -> dict[str, object]:
 
 
 def test_handle_clear_cache_clears_both_connection_and_unmapped_state() -> None:
-    """Clear cache empties both ConnectionState and UnmappedState, not just the mapped one."""
+    """Clear cache empties both caches and publishes zero CACHE counters."""
     app = _bare_app()
     app.connection_state.merge([_mapped_candidate()])
     app.unmapped_state.merge([_unmapped_candidate()])
+    status_cache = StatusCache()
+    status_cache.update(
+        [{"ip": "127.0.0.1", "port": 8000, "proto": "tcp", "service_scope": "LOCAL"}],
+        mapped_cache=app.connection_state.cache,
+        unmapped_cache=app.unmapped_state.cache,
+    )
 
-    app._handle_clear_cache(StatusCache(), False)
+    _snapshot, counts, *_ = app._handle_clear_cache(status_cache, False)
 
     assert app.connection_state.cache == {}
     assert app.unmapped_state.cache == {}
+    assert counts == {"sock": 0, "serv": 0, "map": 0, "unm": 0, "loc": 0}
 
 
 # --- Deferred AppInfo verification ---
@@ -484,15 +496,21 @@ def test_geodb_reload_waits_for_running_snapshot(tmp_path: Path) -> None:
             order.append("snapshot")
             return {"connections": []}
 
-        def _record_reload() -> bool:
+        def _record_reload(**_kwargs: object) -> None:
             """Record the reload."""
             order.append("reload")
-            return True
 
         app.model.snapshot = _blocking_snapshot
+        app.geodb.selected_pair = MagicMock(
+            return_value=GeoDbPair(
+                provider="dbip",
+                city_db=tmp_path / "DBIP-City.mmdb",
+                asn_db=tmp_path / "DBIP-ASN.mmdb",
+            )
+        )
         app.model.geoinfo.reload = _record_reload
         poll = threading.Thread(target=app.poll_once)
-        reload = threading.Thread(target=app._reload_geodb_runtime)
+        reload = threading.Thread(target=app._open_selected_geodb_pair)
 
         poll.start()
         assert snapshot_started.wait(timeout=5)
@@ -506,6 +524,303 @@ def test_geodb_reload_waits_for_running_snapshot(tmp_path: Path) -> None:
         assert order == ["snapshot", "reload"]
     finally:
         release_snapshot.set()
+        app.close()
+
+
+def test_startup_opens_the_disk_selected_geodb_pair(monkeypatch, tmp_path: Path) -> None:
+    """Open the pair selected by GeoDbService when the app starts."""
+    pair = GeoDbPair(
+        provider="dbip", city_db=tmp_path / "DBIP-City.mmdb", asn_db=tmp_path / "DBIP-ASN.mmdb"
+    )
+    reload_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(app_module.GeoDbService, "selected_pair", lambda _self: pair)
+    monkeypatch.setattr(
+        app_module.GeoInfo, "reload", lambda _self, **kwargs: reload_calls.append(kwargs)
+    )
+
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        assert reload_calls == [
+            {"provider": "dbip", "city_db": pair.city_db, "asn_db": pair.asn_db}
+        ]
+    finally:
+        app.close()
+
+
+def test_geodb_reload_failure_keeps_the_open_readers(tmp_path: Path) -> None:
+    """Report failure without closing the readers when the selected pair cannot be opened."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(
+            return_value=GeoDbPair(
+                provider="maxmind",
+                city_db=tmp_path / "GeoLite2-City.mmdb",
+                asn_db=tmp_path / "GeoLite2-ASN.mmdb",
+            )
+        )
+        app.model.geoinfo = MagicMock()
+        app.model.geoinfo.reload.side_effect = OSError("cannot open")
+
+        assert app._open_selected_geodb_pair() is False
+        app.model.geoinfo.close.assert_not_called()
+    finally:
+        app.close()
+
+
+def test_geodb_reload_without_a_valid_pair_closes_the_readers(tmp_path: Path) -> None:
+    """Close the readers when no valid pair is selected."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(return_value=None)
+        app.model.geoinfo = MagicMock(enabled=False)
+
+        assert app._open_selected_geodb_pair() is True
+        app.model.geoinfo.close.assert_called_once_with()
+        app.model.geoinfo.reload.assert_not_called()
+    finally:
+        app.close()
+
+
+def _pair(tmp_path: Path, provider: str) -> GeoDbPair:
+    """Return a provider's pair in tmp_path."""
+    if provider == "maxmind":
+        return GeoDbPair("maxmind", tmp_path / "GeoLite2-City.mmdb", tmp_path / "GeoLite2-ASN.mmdb")
+    return GeoDbPair("dbip", tmp_path / "DBIP-City.mmdb", tmp_path / "DBIP-ASN.mmdb")
+
+
+def test_activation_opens_the_disk_selection_when_it_differs(tmp_path: Path) -> None:
+    """Open the disk-selected pair after activation when the previous pair was not removed."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        geoinfo = MagicMock(provider="maxmind")
+        geoinfo.reload.side_effect = lambda **kwargs: setattr(
+            geoinfo, "provider", kwargs["provider"]
+        )
+        app.model.geoinfo = geoinfo
+        app.geodb.selected_pair = MagicMock(return_value=_pair(tmp_path, "maxmind"))
+        app._resolve_my_location = MagicMock(return_value=[])
+
+        def fake_install(_provider: str, activate: ActivatePair) -> GeoDbResponse:
+            """Activate DB-IP and report that the MaxMind files remain."""
+            activate(_pair(tmp_path, "dbip"))
+            return {"error": "remove_failed"}
+
+        app.geodb.install = fake_install
+
+        response = app._handle_geo_install_dbip()
+
+        assert response["error"] == "remove_failed"
+        assert [c.kwargs["provider"] for c in geoinfo.reload.call_args_list] == ["dbip", "maxmind"]
+        assert geoinfo.provider == "maxmind"
+        app._resolve_my_location.assert_called_once_with()
+    finally:
+        app.close()
+
+
+def test_failed_activation_keeps_the_readers_without_reopening(tmp_path: Path) -> None:
+    """Keep the open readers and skip reopening and location lookup when activation fails."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        app.model.geoinfo.reload.side_effect = OSError("cannot open")
+        app.geodb.selected_pair = MagicMock(return_value=_pair(tmp_path, "dbip"))
+        app._resolve_my_location = MagicMock(return_value=[])
+
+        def fake_install(_provider: str, activate: ActivatePair) -> GeoDbResponse:
+            """Report the failed activation like the service."""
+            try:
+                activate(_pair(tmp_path, "dbip"))
+            except OSError:
+                return {"error": "activation_failed"}
+            return {"error": None}
+
+        app.geodb.install = fake_install
+
+        response = app._handle_geo_install_dbip()
+
+        assert response["error"] == "activation_failed"
+        app.model.geoinfo.reload.assert_called_once()
+        app.model.geoinfo.close.assert_not_called()
+        app.geodb.selected_pair.assert_not_called()
+        app._resolve_my_location.assert_not_called()
+    finally:
+        app.close()
+
+
+def test_recheck_without_a_valid_pair_reports_no_error(tmp_path: Path) -> None:
+    """Close the readers and report the missing pair without an error."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="maxmind", enabled=False)
+
+        response = app._handle_geo_recheck()
+
+        assert response["error"] is None
+        assert response["message"] == "No valid GeoIP database pair found"
+        app.model.geoinfo.close.assert_called_once_with()
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("validation_error", "expected_error"),
+    [
+        pytest.param(None, None, id="accepted"),
+        pytest.param(InvalidCredentialsError("rejected"), "credentials_invalid", id="rejected"),
+    ],
+)
+def test_maxmind_update_validates_and_stores_entered_credentials_first(
+    tmp_path: Path, validation_error: Exception | None, expected_error: str | None
+) -> None:
+    """Store accepted credentials, then update; stop at rejected credentials without storing."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        app.geodb.maxmind = MagicMock()
+        app.geodb.maxmind.validate_credentials.side_effect = validation_error
+        app.geodb.local_status = MagicMock(return_value={})
+        app.geodb.update = MagicMock(return_value={"error": None})
+
+        response = app._handle_geo_update("account", "license")
+
+        is_accepted = validation_error is None
+        assert response["error"] == expected_error
+        assert app.geodb.maxmind.register_credentials.called is is_accepted
+        assert app._has_maxmind_credentials is is_accepted
+        assert app.geodb.update.called is is_accepted
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("provider", "fields"),
+    [
+        pytest.param("maxmind", ("", ""), id="maxmind-without-entered-credentials"),
+        pytest.param("dbip", ("account", "license"), id="dbip"),
+    ],
+)
+def test_update_without_maxmind_credentials_to_apply_skips_validation(
+    tmp_path: Path, provider: str, fields: tuple[str, str]
+) -> None:
+    """Update without validating or storing credentials when none apply."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider=provider)
+        app.geodb.maxmind = MagicMock()
+        app.geodb.update = MagicMock(return_value={"error": None})
+
+        response = app._handle_geo_update(*fields)
+
+        assert response["error"] is None
+        app.geodb.maxmind.validate_credentials.assert_not_called()
+        app.geodb.maxmind.register_credentials.assert_not_called()
+        app.geodb.update.assert_called_once()
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected_error"),
+    [
+        pytest.param(("account", "license"), None, id="entered"),
+        pytest.param(("", ""), "credential_read_failed", id="empty-fields"),
+    ],
+)
+def test_install_maxmind_reads_stored_credentials_only_for_empty_fields(
+    tmp_path: Path, fields: tuple[str, str], expected_error: str | None
+) -> None:
+    """Use entered credentials without the keyring; report an unreadable keyring clearly."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        maxmind = MagicMock()
+        maxmind.stored_credentials.side_effect = keyring.errors.NoKeyringError("no backend")
+        app.geodb.maxmind = maxmind
+        app.geodb.install = MagicMock(return_value={"error": None})
+
+        response = app._handle_geo_install_maxmind(*fields)
+
+        assert response["error"] == expected_error
+    finally:
+        app.close()
+
+
+def test_geodb_modal_renders_without_reading_an_unavailable_keyring(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Start without a keyring backend; render the fields directly, without keyring reads."""
+    keyring_reads: list[str] = []
+
+    def unavailable_keyring(_service: str, key: str) -> str | None:
+        """Record the read and fail like a system without a keyring backend."""
+        keyring_reads.append(key)
+        raise keyring.errors.NoKeyringError("no backend")
+
+    monkeypatch.setattr(keyring, "get_password", unavailable_keyring)
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        keyring_reads.clear()
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None), modal_state)
+
+        assert keyring_reads == []
+        assert not any(isinstance(c, html.Details) for c in _walk_components(children))
+        assert _find_by_id(children, "input_maxmind_account_id") is not None
+    finally:
+        app.close()
+
+
+def test_auto_install_skips_a_valid_pair(tmp_path: Path) -> None:
+    """Skip automatic installation when a valid pair exists."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(return_value=_pair(tmp_path, "maxmind"))
+        app.geodb.install = MagicMock()
+
+        app._auto_install_dbip()
+
+        app.geodb.install.assert_not_called()
+        assert app.geodb_runner.state()["event"] is None
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize("error", [None, "download_failed"])
+def test_auto_install_runs_dbip_install_through_the_runner(
+    tmp_path: Path, error: str | None
+) -> None:
+    """Install DB-IP Lite without a valid pair, publish the result and return when finished."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.selected_pair = MagicMock(return_value=None)
+        app.geodb.install = MagicMock(return_value={"message": "result", "error": error})
+
+        app._auto_install_dbip()
+
+        assert app.geodb.install.call_args.args[0] == "dbip"
+        state = app.geodb_runner.state()
+        assert state["running_action"] is None
+        assert state["event"]["action"] == "install_dbip"
+        assert state["event"]["response"]["error"] == error
+    finally:
+        app.close()
+
+
+def test_layout_reflects_a_running_auto_install(tmp_path: Path) -> None:
+    """Load the page with the runner state, progress and spinner while no pair is open."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        running = {"version": 1, "running_action": "install_dbip", "event": None}
+        app.geodb_runner.state = MagicMock(return_value=running)
+
+        layout = app.app.layout()
+
+        assert _find_by_id(layout, "geodb_state").data == running
+        status = _find_by_id(layout, "geodb-status-text")
+        assert status.children == "Installing DB-IP Lite…"
+        assert "geodb-running" in status.className
+        assert _find_by_id(layout, "btn_install_dbip") is None
+    finally:
         app.close()
 
 
@@ -839,6 +1154,11 @@ def _find_by_id(children: object, component_id: str) -> Any | None:
     )
 
 
+def _geodb_state(event: dict[str, Any] | None, running_action: str | None = None) -> dict[str, Any]:
+    """Return GeoDB runner state as the browser receives it."""
+    return {"version": 2, "running_action": running_action, "event": event}
+
+
 @pytest.mark.parametrize(
     "modal_state_data",
     [
@@ -856,7 +1176,8 @@ def test_render_geodb_status_returns_none_when_geodb_screen_not_open(
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         children = app._render_geodb_status(
-            {"action": "update", "response": _ACTIVE_MAXMIND_STATUS}, modal_state_data
+            _geodb_state({"action": "update", "response": _ACTIVE_MAXMIND_STATUS}),
+            modal_state_data,
         )
         assert children is None
     finally:
@@ -870,6 +1191,7 @@ def test_render_geodb_status_renders_result_without_a_loading_placeholder(
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="maxmind")
         modal_state = {
             "screen": app.SCR_GEODB_MANAGEMENT,
             "t": "2026-01-01T00:00:00",
@@ -886,7 +1208,7 @@ def test_render_geodb_status_renders_result_without_a_loading_placeholder(
             },
         }
 
-        children = app._render_geodb_status(geodb_event, modal_state)
+        children = app._render_geodb_status(_geodb_state(geodb_event), modal_state)
 
         assert children is not None
         assert not _has_class(children, "mx-spinner")
@@ -903,6 +1225,7 @@ def test_render_geodb_status_hides_stale_event_before_modal_opened(tmp_path: Pat
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="maxmind")
         modal_state = {
             "screen": app.SCR_GEODB_MANAGEMENT,
             "t": "2026-01-01T00:00:10",
@@ -918,12 +1241,200 @@ def test_render_geodb_status_hides_stale_event_before_modal_opened(tmp_path: Pat
             },
         }
 
-        children = app._render_geodb_status(stale_event, modal_state)
+        children = app._render_geodb_status(_geodb_state(stale_event), modal_state)
 
         status_node = _find_by_id(children, "geodb-status-text")
         assert status_node is not None
         assert status_node.children == ""
     finally:
+        app.close()
+
+
+def test_render_geodb_status_shows_progress_and_disables_operations_while_running(
+    tmp_path: Path,
+) -> None:
+    """Show the running operation's progress and disable the operation buttons."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None, "install_maxmind"), modal_state)
+
+        status_text = _find_by_id(children, "geodb-status-text").children
+        assert status_text == "Installing MaxMind GeoLite2…"
+        for button_id in ("btn_install_dbip", "btn_install_maxmind", "btn_check_databases"):
+            assert _find_by_id(children, button_id).disabled is True
+        install_button = _find_by_id(children, "btn_install_dbip")
+        assert getattr(install_button, "data-progress") == "Installing DB-IP Lite…"
+    finally:
+        app.close()
+
+
+def test_render_geodb_status_shows_only_progress_while_installing_dbip(
+    tmp_path: Path,
+) -> None:
+    """Show only the title and progress line while DB-IP installs without a provider."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None, "install_dbip"), modal_state)
+
+        status = _find_by_id(children, "geodb-status-text")
+        assert status.children == "Installing DB-IP Lite…"
+        assert status.className == "mx-status__value geodb-running"
+        for element_id in (
+            "btn_install_dbip",
+            "btn_install_maxmind",
+            "btn_check_databases",
+            "input_maxmind_account_id",
+        ):
+            assert _find_by_id(children, element_id) is None
+    finally:
+        app.close()
+
+
+def test_render_geodb_status_skips_the_closing_startup_modal(tmp_path: Path) -> None:
+    """Render nothing for a closing startup modal; render a menu-opened modal."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        menu_modal = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+        startup_modal = {**menu_modal, "payload": {"is_startup": True}}
+
+        assert app._render_geodb_status(_geodb_state(None), startup_modal) is None
+        assert app._render_geodb_status(_geodb_state(None), menu_modal) is not None
+    finally:
+        app.close()
+
+
+def test_render_geodb_status_offers_a_switch_and_reports_a_failed_reload(tmp_path: Path) -> None:
+    """Offer a switch for open DB-IP readers; report a different disk pair and disable Update."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="dbip")
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None), modal_state)
+
+        status = _find_by_id(children, "geodb-status-text")
+        assert status.children == "Databases could not be loaded. Recheck databases."
+        assert status.className == "mx-status__value mx-status__value--error"
+        assert _find_by_id(children, "btn_install_maxmind").children == "Switch to MaxMind GeoLite2"
+        assert _find_by_id(children, "input_maxmind_account_id") is not None
+        assert _find_by_id(children, "btn_update_databases").disabled is True
+    finally:
+        app.close()
+
+
+def test_render_geodb_status_shows_switch_progress(tmp_path: Path) -> None:
+    """Show switching progress when an install runs while another provider is active."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None, "install_dbip"), modal_state)
+
+        assert _find_by_id(children, "geodb-status-text").children == "Switching to DB-IP Lite…"
+        switch_button = _find_by_id(children, "btn_install_dbip")
+        assert switch_button.children == "Switch to DB-IP Lite"
+        assert switch_button.disabled is True
+        assert getattr(switch_button, "data-progress") == "Switching to DB-IP Lite…"
+    finally:
+        app.close()
+
+
+def test_layout_shows_a_failed_auto_install_with_retry(tmp_path: Path) -> None:
+    """Show the failed DB-IP install as an error with Retry on a page loaded after it."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        failure = {
+            "action": "install_dbip",
+            "response": {
+                "message": "Unable to download DB-IP Lite databases",
+                "error": "download_failed",
+                "checked_at": "2026-01-01T00:00:05",
+            },
+        }
+        app.geodb_runner.state = MagicMock(return_value=_geodb_state(failure))
+
+        layout = app.app.layout()
+
+        assert _find_by_id(layout, "btn_install_dbip").children == "Retry installation"
+        status = _find_by_id(layout, "geodb-status-text")
+        assert status.children == "Error: Unable to download DB-IP Lite databases"
+        assert status.className == "mx-status__value mx-status__value--error"
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("has_credentials", "error", "expected_open"),
+    [
+        pytest.param(False, None, None, id="no-stored-credentials"),
+        pytest.param(True, None, False, id="stored-credentials"),
+        pytest.param(True, "credentials_invalid", True, id="rejected-credentials"),
+    ],
+)
+def test_render_geodb_status_places_maxmind_credentials(
+    tmp_path: Path, has_credentials: bool, error: str | None, expected_open: bool | None
+) -> None:
+    """Show empty fields directly, or behind Change credentials opened after a rejection."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        app._has_maxmind_credentials = has_credentials
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+        rejection = {
+            "action": "update",
+            "response": {
+                **_ACTIVE_MAXMIND_STATUS,
+                "message": "Invalid MaxMind credentials.",
+                "error": error,
+                "checked_at": "2026-01-01T00:00:05",
+            },
+        }
+
+        children = app._render_geodb_status(_geodb_state(rejection if error else None), modal_state)
+
+        sections = [c for c in _walk_components(children) if isinstance(c, html.Details)]
+        assert [section.open for section in sections] == (
+            [] if expected_open is None else [expected_open]
+        )
+        license_key = _find_by_id(children, "input_maxmind_license_key")
+        assert license_key.type == "password"
+        assert license_key.value == ""
+        assert "Click Update databases to apply new credentials." in repr(children)
+    finally:
+        app.close()
+
+
+def test_failed_geodb_operation_publishes_an_error_and_frees_the_runner(tmp_path: Path) -> None:
+    """Publish an error event and leave the runner idle when an operation raises."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    release = threading.Event()
+    try:
+
+        def _raise() -> GeoDbResponse:
+            """Fail like an unexpected error in an operation, once released."""
+            release.wait(timeout=5)
+            raise RuntimeError("unexpected")
+
+        app._start_geodb_operation("update", _raise)
+        update_thread = next(t for t in threading.enumerate() if t.name == "geodb-update")
+        release.set()
+        update_thread.join(timeout=5)
+
+        state = app.geodb_runner.state()
+        assert state["running_action"] is None
+        assert state["event"]["response"]["error"] == "operation_failed"
+    finally:
+        release.set()
         app.close()
 
 
@@ -1022,8 +1533,118 @@ def test_zoom_connections_still_clears_selected_country(tmp_path: Path) -> None:
         app.close()
 
 
-def test_modal_shell_no_longer_has_geodb_event_as_an_input(tmp_path: Path) -> None:
-    """Keep GeoDB events from triggering the modal loading shell."""
+def _run_status_bar(app: TapMap, status_flash: dict[str, Any] | None = None) -> list[Any]:
+    """Run the status bar callback for a flash change and return its children."""
+    spec = _callback_by_outputs_and_input(
+        app, {("status_bar", "children")}, ("status_flash", "data")
+    )
+    counts = {"sock": 0, "serv": 0, "map": 0, "unm": 0, "loc": 0}
+    triggered = {"prop_id": "status_flash.data", "value": status_flash}
+    return _run_callback(spec, triggered, None, counts, status_flash)
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected_link"),
+    [
+        pytest.param("dbip", ("DB-IP", "https://db-ip.com"), id="dbip"),
+        pytest.param("maxmind", ("MaxMind", "https://www.maxmind.com"), id="maxmind"),
+        pytest.param("none", None, id="none"),
+    ],
+)
+def test_status_bar_shows_the_attribution_of_the_open_provider(
+    tmp_path: Path, provider: str, expected_link: tuple[str, str] | None
+) -> None:
+    """Show the open provider's attribution and link, or the hint without a provider."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider=provider)
+
+        _text, geo = _run_status_bar(app)
+
+        if expected_link is None:
+            assert geo.children == "No GeoIP database \u2013 press G"
+        else:
+            prefix, link = geo.children
+            assert prefix == "IP Geolocation by "
+            assert (link.children, link.href) == expected_link
+    finally:
+        app.close()
+
+
+def test_status_bar_attribution_follows_the_provider_and_stays_during_a_flash(
+    tmp_path: Path,
+) -> None:
+    """Keep the attribution beside a flash message and switch it with the open provider."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="dbip")
+        text, geo = _run_status_bar(app, {"message": "Clearing cache..."})
+        assert text.children == "Clearing cache..."
+        assert geo.children[1].children == "DB-IP"
+
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        _text, geo = _run_status_bar(app)
+
+        assert geo.children[1].children == "MaxMind"
+    finally:
+        app.close()
+
+
+_STARTUP_MODAL = {"screen": TapMap.SCR_GEODB_MANAGEMENT, "t": "", "payload": {"is_startup": True}}
+_MANUAL_MODAL = {"screen": TapMap.SCR_GEODB_MANAGEMENT, "t": "", "payload": {}}
+
+
+def _run_modal_controller_on_geodb_state(
+    app: TapMap, modal_state: dict[str, Any], geodb_state: dict[str, Any]
+) -> Any:
+    """Run the modal controller for a GeoDB state change and return the new modal state."""
+    spec = _callback_by_outputs_and_input(app, {("modal_state", "data")}, ("geodb_state", "data"))
+    # Every other input and state is None; the GeoDB branch does not read them.
+    values = {"geodb_state": geodb_state, "modal_state": modal_state}
+    args = [values.get(item["id"]) for item in [*spec["inputs"], *spec["state"]]]
+    triggered = {"prop_id": "geodb_state.data", "value": geodb_state}
+    return _run_callback(spec, triggered, *args)
+
+
+def test_startup_geodb_modal_closes_once_an_operation_opens_a_pair(tmp_path: Path) -> None:
+    """Close the startup modal when the runner is idle and a pair is open."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider="dbip")
+
+        result = _run_modal_controller_on_geodb_state(app, _STARTUP_MODAL, _geodb_state(None))
+
+        assert result is None
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize(
+    ("modal_state", "running_action", "provider"),
+    [
+        pytest.param(_STARTUP_MODAL, "install_dbip", "none", id="startup-install-running"),
+        pytest.param(_STARTUP_MODAL, None, "none", id="startup-install-failed"),
+        pytest.param(_MANUAL_MODAL, None, "dbip", id="manually-opened"),
+    ],
+)
+def test_geodb_modal_stays_open_otherwise(
+    tmp_path: Path, modal_state: dict[str, Any], running_action: str | None, provider: str
+) -> None:
+    """Keep the modal while an operation runs, without an open pair, or when opened manually."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.model.geoinfo = MagicMock(provider=provider)
+
+        with pytest.raises(PreventUpdate):
+            _run_modal_controller_on_geodb_state(
+                app, modal_state, _geodb_state(None, running_action)
+            )
+    finally:
+        app.close()
+
+
+def test_modal_shell_does_not_have_geodb_state_as_an_input(tmp_path: Path) -> None:
+    """Keep GeoDB state changes from triggering the modal loading shell."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         spec = _callback_by_outputs_and_input(
@@ -1039,24 +1660,24 @@ def test_modal_shell_no_longer_has_geodb_event_as_an_input(tmp_path: Path) -> No
         input_ids = {(i["id"], i["property"]) for i in spec["inputs"]}
         state_ids = {(i["id"], i["property"]) for i in spec["state"]}
 
-        assert ("geodb_event", "data") not in input_ids
+        assert ("geodb_state", "data") not in input_ids
         assert input_ids == {("modal_state", "data")}
-        assert ("geodb_event", "data") in state_ids
+        assert ("geodb_state", "data") in state_ids
     finally:
         app.close()
 
 
-def test_geodb_status_renderer_reacts_to_geodb_event_only(tmp_path: Path) -> None:
-    """Trigger GeoDB status rendering only from GeoDB events."""
+def test_geodb_status_renderer_reacts_to_geodb_state_only(tmp_path: Path) -> None:
+    """Trigger GeoDB status rendering only from GeoDB state changes."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         spec = _callback_by_outputs_and_input(
-            app, {("modal_body", "children")}, ("geodb_event", "data")
+            app, {("modal_body", "children")}, ("geodb_state", "data")
         )
         input_ids = {(i["id"], i["property"]) for i in spec["inputs"]}
         state_ids = {(i["id"], i["property"]) for i in spec["state"]}
 
-        assert input_ids == {("geodb_event", "data")}
+        assert input_ids == {("geodb_state", "data")}
         assert ("modal_state", "data") in state_ids
     finally:
         app.close()
@@ -1068,7 +1689,7 @@ def _app_for_runtime_info(tmp_path: Path) -> TapMap:
     app.runtime = _runtime_ctx(tmp_path)
     app.geodb = MagicMock()
     app.geodb.local_status.return_value = {"provider": "none", "local_display_date": "-"}
-    app.model = SimpleNamespace(geoinfo=SimpleNamespace(city_enabled=False))
+    app.model = SimpleNamespace(geoinfo=SimpleNamespace(provider="none", enabled=False))
     app._public_ip_cached = None
     app._auto_geo_cached = {}
     app.my_location = []
@@ -1118,6 +1739,25 @@ def test_build_runtime_info_reports_mqtt_config_without_leaking_credentials(
     assert info["notification_learning_days"] == app.runtime.notification_learning_days
     assert "secret-user" not in info.values()
     assert "secret-pass" not in info.values()
+
+
+def test_build_runtime_info_reports_the_provider_of_the_open_readers(tmp_path: Path) -> None:
+    """Report the GeoInfo provider, with the disk date only when it is the same provider."""
+    app = _app_for_runtime_info(tmp_path)
+    app.model = SimpleNamespace(geoinfo=SimpleNamespace(provider="dbip", enabled=True))
+
+    app.geodb.local_status.return_value = {"provider": "dbip", "local_display_date": "2026-12-01"}
+    info = app._build_runtime_info()
+
+    assert info["geo_provider"] == "dbip"
+    assert info["geoinfo_enabled"] is True
+    assert info["geo_database_date"] == "2026-12-01"
+
+    app.geodb.local_status.return_value = {
+        "provider": "maxmind",
+        "local_display_date": "2026-11-28",
+    }
+    assert app._build_runtime_info()["geo_database_date"] is None
 
 
 def test_build_runtime_info_reports_installed_dash_version(tmp_path: Path) -> None:

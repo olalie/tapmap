@@ -10,7 +10,7 @@ import html
 from collections import Counter, defaultdict
 from typing import Any
 
-from ..state.service_entries import ApplicationKey, application_sort_key
+from ..state.service_entries import ApplicationKey, application_sort_key, format_protocols
 from .formatting import (
     PENDING_VERIFICATION_STATUS,
     country_flag,
@@ -43,11 +43,6 @@ class ServicePointViewBuilder:
         if ":" in ip_text and not ip_text.startswith("["):
             return f"[{ip_text}]:{port_text}"
         return f"{ip_text}:{port_text}"
-
-    @staticmethod
-    def _safe_proto(value: Any) -> str:
-        p = str(value).strip().lower() if value else "tcp"
-        return p if p in {"tcp", "udp"} else "tcp"
 
     @staticmethod
     def format_list_compact(items: list[Any], max_items: int) -> str:
@@ -102,7 +97,8 @@ class ServicePointViewBuilder:
 
             place = self._pick_place(entries)
             unique_orgs = self._unique_network_orgs(entries)
-            service_count = len(entries)
+            # A service is a protocol, IP and port; one entry holds every protocol seen.
+            service_count = sum(len(e["protocols"]) for e in entries)
 
             key_str = str(idx)
             if technical_details_enabled:
@@ -116,6 +112,7 @@ class ServicePointViewBuilder:
                     lon=lon,
                     lat=lat,
                     place=place,
+                    service_count=service_count,
                     entries=entries,
                     unique_orgs=unique_orgs,
                 )
@@ -403,9 +400,11 @@ class ServicePointViewBuilder:
         lon: float,
         lat: float,
         place: str,
+        service_count: int,
         entries: list[dict[str, Any]],
         unique_orgs: list[str],
     ) -> str:
+        """Build the technical marker summary."""
         unique_ips = self._unique_ips(entries)
         unique_ports = self._unique_ports(entries)
         unique_procs = self._unique_processes(entries)
@@ -416,7 +415,7 @@ class ServicePointViewBuilder:
         )
 
         counts_value = (
-            f"{len(entries)} | "
+            f"{service_count} | "
             f"Networks: {len(unique_orgs)} | "
             f"IPs: {len(unique_ips)} | "
             f"Ports: {len(unique_ports)} | "
@@ -539,6 +538,7 @@ class ServicePointViewBuilder:
     _PROC_LABEL_WIDTH = len("Executable:") + 2
 
     def _format_org_block(self, org: str, org_entries: list[dict[str, Any]]) -> str:
+        """Format one network operator's services."""
         lines: list[str] = [escape_markup(org)]
 
         for e in org_entries:
@@ -546,10 +546,9 @@ class ServicePointViewBuilder:
             port_val = e.get("port")
             port = port_val if isinstance(port_val, int) else 0
 
-            proto = self._safe_proto(e.get("proto"))
             addr = self._fmt_ip_port(ip, port)
 
-            lines.append(f"    {escape_markup(addr)} ({proto})")
+            lines.append(f"    {escape_markup(addr)} ({format_protocols(e)})")
             lines.extend(self._format_process_blocks(e))
 
         return "\n".join(lines)

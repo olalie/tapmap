@@ -22,7 +22,7 @@ def _entry(
     return {
         "ip": ip,
         "port": port,
-        "proto": "tcp",
+        "protocols": ["tcp"],
         "service": service,
         "applications": applications if applications is not None else {},
     }

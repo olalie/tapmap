@@ -4,82 +4,46 @@
 
 TapMap requires GeoIP databases to display geographic locations on the map.
 
-On startup, TapMap checks the application data folder for supported GeoIP databases.
-
-If no supported databases are found, GeoIP Database Management opens automatically and guides you through the installation process.
-
-After databases have been installed, GeoIP Database Management can be opened at any time from the Tools menu or by pressing **G**.
-
 TapMap supports:
 
-- MaxMind GeoLite2 (recommended)
-- DB-IP Lite
+- DB-IP Lite (no account required)
+- MaxMind GeoLite2 (requires a free MaxMind account, Account ID, and License Key)
 
-## First-time installation
+For MaxMind GeoLite2, see [MaxMind credentials](#maxmind-credentials).
 
-On startup, TapMap checks for supported GeoIP databases.
+TapMap uses one complete pair of databases (City and ASN) from one provider. If valid database pairs from both providers are present, TapMap uses MaxMind GeoLite2.
 
-If no supported databases are found, GeoIP Database Management opens automatically and guides you through the installation process.
+## First start
+
+On startup, TapMap checks the application data folder for a valid database pair.
+
+If a valid pair is found, TapMap uses it. Nothing is downloaded.
+
+If no valid pair is found, for example because a file is missing or damaged, TapMap installs DB-IP Lite automatically before it starts collecting connections. GeoIP Database Management opens and shows **Installing DB-IP Lite…** while the databases are downloaded. You can close the window without interrupting the installation. When the installation is complete, the window closes and the map shows your connections.
 
 <img src="../images/geodb-install.png" alt="GeoIP Database installation dialog" width="700">
 
-Users can choose between:
+If the installation fails, for example because there is no internet access, GeoIP Database Management shows the error in red. TapMap runs without geolocation until databases are installed. You can:
 
-- MaxMind GeoLite2
-- DB-IP Lite
+- Click **Retry installation**.
+- Install MaxMind GeoLite2 instead.
+- Install the databases manually.
 
-#### MaxMind GeoLite2
-
-Recommended provider.
-
-Benefits:
-
-- Better coverage and accuracy
-
-Requirements:
-
-- Free MaxMind account
-- Account ID
-- License Key
-
-#### DB-IP Lite
-
-Alternative provider to MaxMind GeoLite2.
-
-Benefits:
-
-- Simpler setup
-- No account required
-
-Limitations:
-
-- Lower coverage and accuracy
+If no valid pair is found at the next start, TapMap tries the automatic installation again.
 
 ## Manual installation
 
 If you prefer not to install databases through GeoIP Database Management, you can install them manually.
 
+To prevent the automatic download of DB-IP Lite, copy the databases into the data folder before you start TapMap. The data folder is:
+
+- Windows: `%APPDATA%\TapMap`
+- macOS: `~/Library/Application Support/TapMap`
+- Linux: `~/.local/share/TapMap`, or `$XDG_DATA_HOME/TapMap` if `XDG_DATA_HOME` is set
+
+In Docker, the data folder is the host directory mounted to `/data`. To use another folder, set `TAPMAP_DATA_DIR` (see [Environment Variables](environment-variables.md)).
+
 #### Download the databases
-
-##### MaxMind GeoLite2
-
-Download:
-
-- GeoLite2 City (GeoIP2 Binary / .mmdb)
-- GeoLite2 ASN (GeoIP2 Binary / .mmdb)
-
-[https://dev.maxmind.com/geoip/geolite2-free-geolocation-data](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data)
-
-Do not download the CSV versions.
-
-MaxMind distributes the databases as compressed archives. Extract the archives before copying the `.mmdb` files into the database folder.
-
-Required filenames:
-
-```text
-GeoLite2-City.mmdb
-GeoLite2-ASN.mmdb
-```
 
 ##### DB-IP Lite
 
@@ -108,11 +72,31 @@ DBIP-City.mmdb
 DBIP-ASN.mmdb
 ```
 
+##### MaxMind GeoLite2
+
+Download:
+
+- GeoLite2 City (GeoIP2 Binary / .mmdb)
+- GeoLite2 ASN (GeoIP2 Binary / .mmdb)
+
+[https://dev.maxmind.com/geoip/geolite2-free-geolocation-data](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data)
+
+Do not download the CSV versions.
+
+MaxMind distributes the databases as compressed archives. Extract the archives before copying the `.mmdb` files into the database folder.
+
+Required filenames:
+
+```text
+GeoLite2-City.mmdb
+GeoLite2-ASN.mmdb
+```
+
 #### Install the databases
 
-1. Click **Open data folder**.
-2. Copy the database files into the data folder.
-3. Click **Recheck databases**.
+1. Click **Open data folder**, or open the data folder listed above.
+2. Copy both database files of one provider into the data folder.
+3. If TapMap is running, click **Recheck databases**.
 
 TapMap detects the databases and updates its database status.
 
@@ -127,20 +111,25 @@ Open GeoIP Database Management from the Tools menu or press **G**.
 GeoIP Database Management can be used to:
 
 - Install databases
+- Switch provider
 - Update databases
 - Recheck database status
 - Open the database folder
 
+When databases are installed, the active provider is marked **Active** and shows the date of the installed databases.
+
 ## Updating databases
 
-#### Automatic updates
+#### Updating from GeoIP Database Management
 
-When databases are installed, GeoIP Database Management can check for newer versions.
+TapMap does not check for updates automatically.
 
 1. Open GeoIP Database Management.
 2. Click **Update databases**.
 
-TapMap checks for newer database versions and installs updates when available.
+TapMap checks for newer versions of the active provider's databases and installs them when available. If the databases are current, the status shows **Databases are already up to date**.
+
+With MaxMind GeoLite2, **Update databases** uses the stored credentials. To use new credentials, enter them under **Change credentials** before you click **Update databases**.
 
 #### Manual updates
 
@@ -170,19 +159,23 @@ Recheck is primarily intended for manual database installation and troubleshooti
 To switch provider:
 
 1. Open **GeoIP Database Management**.
-2. Click **Open data folder**.
-3. Close TapMap.
-4. Remove the current database files.
-5. Start TapMap.
+2. Click **Switch to MaxMind GeoLite2** or **Switch to DB-IP Lite**.
 
-If no supported databases are found, GeoIP Database Management opens automatically and displays the installation workflow.
+TapMap downloads the new provider's databases if a valid pair is not already available. Once the new databases are active, the previous provider's files are removed. If the switch fails, TapMap continues to use the previous provider.
 
-From there you can install either:
+When you switch to DB-IP Lite, stored MaxMind credentials are kept. You can switch back to MaxMind GeoLite2 without entering them again.
 
-- MaxMind GeoLite2
-- DB-IP Lite
+Locations already shown on the map are kept until they are removed by cache retention, **Clear cache**, or a restart. Use **Clear cache** to show only locations from the new provider.
 
-If you choose MaxMind GeoLite2, you may enter or update your MaxMind credentials before installation.
+## MaxMind credentials
+
+MaxMind GeoLite2 requires an Account ID and a License Key. Use the links in the MaxMind GeoLite2 section of GeoIP Database Management to create a free account and a License Key.
+
+TapMap validates and stores new credentials when you install, switch to, or update MaxMind GeoLite2.
+
+When credentials are stored, the fields are hidden under **Change credentials**, and the stored values are not shown. To use the stored credentials, leave the fields empty.
+
+To replace the stored credentials, open **Change credentials**, enter the new values, and click **Install MaxMind GeoLite2**, **Switch to MaxMind GeoLite2**, or **Update databases**. If MaxMind rejects the new credentials, **Change credentials** opens and the stored credentials are kept.
 
 ## Credential storage
 
@@ -191,8 +184,6 @@ On desktop installations, MaxMind credentials are stored securely in the operati
 In Docker, credentials are stored in the Docker data directory for future updates.
 
 Credentials are not stored in TapMap configuration files.
-
-The installation workflow is the recommended way to create or update credentials.
 
 Desktop installations use:
 
@@ -203,9 +194,13 @@ Username: account_id
 Username: license_key
 ```
 
+Some Linux desktops have no keyring available. TapMap then cannot store MaxMind credentials. Use DB-IP Lite instead.
+
 ## Docker
 
 When running in Docker, the database folder is mapped from the host to `/data` inside the container.
+
+If `/data` contains no valid database pair, TapMap installs DB-IP Lite when the container starts. See [Docker](docker.md).
 
 See Environment Variables for Docker-specific configuration options.
 
@@ -213,17 +208,21 @@ See Environment Variables for Docker-specific configuration options.
 
 #### Missing geolocation
 
-If services appear under **Unmapped public services (missing geolocation)**, open **GeoIP Database Management** and verify that a GeoIP provider is installed and detected.
+If services appear under **Unmapped public services (missing geolocation)**, open **GeoIP Database Management** and verify that a GeoIP provider is installed and active.
 
-If no databases are installed, follow the installation workflow.
+If no databases are installed, click **Install DB-IP Lite** or **Retry installation**, or install the databases manually.
+
+Services are removed from the Unmapped list when they appear on the map. After database installation, this happens when the services are observed again and geolocation is available. Services that are not observed again stay in the list until cache retention removes them, **Clear cache** is used, or TapMap is restarted.
 
 #### Databases not detected
 
-Click **Recheck databases**.
-
-If database files were copied manually while TapMap was running, click **Recheck databases**.
+Click **Recheck databases** to detect manually installed databases.
 
 If database files were copied manually while TapMap was not running, restart TapMap.
+
+#### Databases could not be loaded
+
+If GeoIP Database Management shows **Databases could not be loaded. Recheck databases.**, click **Recheck databases**. **Update databases** is disabled until the databases are loaded.
 
 #### Installation or update failed
 
@@ -234,6 +233,12 @@ Verify that:
 - The database folder is writable.
 
 Review the status message shown in **GeoIP Database Management** for additional details.
+
+If the automatic installation at startup failed, click **Retry installation** when internet access is available.
+
+**Invalid MaxMind credentials.** means that MaxMind rejected the Account ID or License Key. Enter the correct values under **Change credentials**.
+
+**Unable to store MaxMind credentials** or **Unable to read stored MaxMind credentials** means that TapMap could not use the operating system keyring. See [Credential storage](#credential-storage).
 
 ## Limitations
 

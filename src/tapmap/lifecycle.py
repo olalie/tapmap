@@ -139,15 +139,28 @@ def start_server_thread(
 
 
 def start_poller_thread(
-    poll: Callable[[], None], interval_s: float, coordinator: LifecycleCoordinator
+    poll: Callable[[], None],
+    interval_s: float,
+    coordinator: LifecycleCoordinator,
+    *,
+    before_first_poll: Callable[[], None] | None = None,
 ) -> threading.Thread:
-    """Call poll() on a background thread, first immediately, then interval_s after each call.
+    """Run poll() on a background thread until shutdown is requested.
 
-    Stop once shutdown is requested. Log an exception from poll() and keep polling.
+    Call before_first_poll() once first, and return without polling if shutdown was
+    requested meanwhile. Then call poll() at once and interval_s after each call.
+    Log an exception from either callable and continue.
     """
 
     def _run() -> None:
-        """Poll until shutdown is requested."""
+        """Run the startup step, then poll until shutdown is requested."""
+        if before_first_poll is not None:
+            try:
+                before_first_poll()
+            except Exception:
+                logger.exception("Startup step before the first poll failed.")
+            if coordinator.wait(0):
+                return
         while True:
             try:
                 poll()

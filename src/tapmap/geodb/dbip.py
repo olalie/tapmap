@@ -13,8 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import maxminddb
 import requests
+
+from .mmdb import ASN_TYPE, CITY_TYPE, read_build_epoch
 
 
 @dataclass(frozen=True)
@@ -48,19 +49,6 @@ class DbIpProvider:
         return self.data_dir / self.ASN_FILENAME
 
     @staticmethod
-    def _read_build_epoch(path: Path) -> int | None:
-        """Return build epoch from MMDB metadata, or None if unreadable."""
-        if not path.exists():
-            return None
-        try:
-            with maxminddb.open_database(path) as reader:
-                build_epoch = reader.metadata().build_epoch
-        except Exception:
-            return None
-
-        return int(build_epoch) if isinstance(build_epoch, int) else None
-
-    @staticmethod
     def _epoch_to_month_key(epoch: int | None) -> str | None:
         """Format epoch as DB-IP monthly release key YYYY-MM."""
         if epoch is None:
@@ -79,8 +67,8 @@ class DbIpProvider:
         city_installed = self.city_path.exists()
         asn_installed = self.asn_path.exists()
 
-        city_epoch = self._read_build_epoch(self.city_path)
-        asn_epoch = self._read_build_epoch(self.asn_path)
+        city_epoch = read_build_epoch(self.city_path, CITY_TYPE)
+        asn_epoch = read_build_epoch(self.asn_path, ASN_TYPE)
 
         city_valid = city_epoch is not None
         asn_valid = asn_epoch is not None
@@ -143,22 +131,20 @@ class DbIpProvider:
 
     @staticmethod
     def _download_and_extract_gz(download_url: str, target_path: Path) -> Path:
-        """Download a .mmdb.gz file and extract it to target_path."""
+        """Stream a .mmdb.gz download and write the decompressed file to target_path."""
         try:
-            response = requests.get(download_url, timeout=120)
-            response.raise_for_status()
+            with requests.get(download_url, timeout=120, stream=True) as response:
+                response.raise_for_status()
+                # Decode any HTTP content encoding, as response.content does.
+                response.raw.decode_content = True
+                with (
+                    gzip.GzipFile(fileobj=response.raw) as source,
+                    open(target_path, "wb") as destination,
+                ):
+                    shutil.copyfileobj(source, destination)
         except requests.RequestException as exc:
             raise RuntimeError("Unable to download DB-IP database") from exc
 
-        gz_path = target_path.with_suffix(".mmdb.gz")
-        gz_path.write_bytes(response.content)
-
-        temp_target = target_path.with_name(target_path.name + ".tmp")
-        with gzip.open(gz_path, "rb") as source, open(temp_target, "wb") as destination:
-            shutil.copyfileobj(source, destination)
-
-        temp_target.replace(target_path)
-        gz_path.unlink(missing_ok=True)
         return target_path
 
     def download_pair_to(self, target_dir: Path) -> tuple[Path, Path]:

@@ -15,6 +15,7 @@ import tapmap
 from tapmap import app as app_module
 from tapmap.app import APP_META, TapMap, _build_arg_parser
 from tapmap.autostart import linux_autostart, macos_autostart, windows_autostart
+from tapmap.geodb.maxmind import InvalidCredentialsError
 from tapmap.mqtt_config import MqttConfig, mqtt_config_path, save_mqtt_config
 from tapmap.runtime import RuntimeContext
 from tapmap.state.autostart import (
@@ -108,7 +109,7 @@ def _set_unsupported_platform(monkeypatch, name: str = "FreeBSD") -> None:
 
 def _modal_state_store_data(app: TapMap):
     """Return initial modal_state store data from app layout."""
-    for child in app.app.layout.children:
+    for child in app.app.layout().children:
         if getattr(child, "id", None) == "modal_state":
             return child.data
     raise AssertionError("modal_state store not found")
@@ -244,13 +245,22 @@ def test_tapmap_has_mqtt_channel_with_valid_mqtt_json(
         app.close()
 
 
-def test_tapmap_startup_opens_geodb_management_modal_when_no_provider(tmp_path: Path) -> None:
-    """Startup opens GeoDB management when no provider is available."""
+@pytest.mark.parametrize("provider", ["none", "dbip", "maxmind"])
+def test_layout_opens_geodb_management_only_without_an_open_pair(
+    tmp_path: Path, provider: str
+) -> None:
+    """Open GeoIP Database Management at page load only while no pair is open."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
+        app.model.geoinfo = SimpleNamespace(provider=provider, close=lambda: None)
+
         modal_state = _modal_state_store_data(app)
-        assert modal_state is not None
-        assert modal_state["screen"] == app.SCR_GEODB_MANAGEMENT
+
+        if provider == "none":
+            assert modal_state["screen"] == app.SCR_GEODB_MANAGEMENT
+            assert modal_state["payload"] == {"is_startup": True}
+        else:
+            assert modal_state is None
     finally:
         app.close()
 
@@ -261,8 +271,8 @@ def test_tapmap_layout_has_geodb_management_menu_entry_not_legacy_recheck(
     """Menu includes GeoDB management and no longer includes legacy recheck command."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        assert _component_exists(app.app.layout, "menu_geodb_management") is True
-        assert _component_exists(app.app.layout, "menu_recheck_geoip") is False
+        assert _component_exists(app.app.layout(), "menu_geodb_management") is True
+        assert _component_exists(app.app.layout(), "menu_recheck_geoip") is False
     finally:
         app.close()
 
@@ -271,78 +281,12 @@ def test_tapmap_layout_has_significant_connections_menu_entry(tmp_path: Path) ->
     """Menu includes the Significant connections screen entry."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        assert _component_exists(app.app.layout, "menu_significant_connections") is True
+        assert _component_exists(app.app.layout(), "menu_significant_connections") is True
     finally:
         app.close()
 
 
-def test_tapmap_startup_skips_missing_geo_modal_when_dbip_pair_is_available(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """Startup does not open the missing-GeoIP modal when DB-IP files are available."""
-    monkeypatch.setattr(
-        app_module.GeoDbService,
-        "local_status",
-        lambda _self: {
-            "provider": "dbip",
-            "city_installed": True,
-            "asn_installed": True,
-            "city_valid": True,
-            "asn_valid": True,
-            "local_version": "2026-06",
-            "local_city_date": "2026-06-01",
-            "local_asn_date": "2026-06-01",
-            "local_display_date": "2026-06-01",
-            "remote_version": None,
-            "update_available": "unknown",
-            "busy": False,
-            "message": "DB-IP Lite databases detected",
-            "error": None,
-        },
-    )
-
-    app = TapMap(_runtime_ctx(tmp_path))
-    try:
-        modal_state = _modal_state_store_data(app)
-        assert modal_state is None
-    finally:
-        app.close()
-
-
-def test_tapmap_startup_skips_missing_geo_modal_when_maxmind_pair_is_available(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """Startup does not open the missing-GeoIP modal when MaxMind files are available."""
-    monkeypatch.setattr(
-        app_module.GeoDbService,
-        "local_status",
-        lambda _self: {
-            "provider": "maxmind",
-            "city_installed": True,
-            "asn_installed": True,
-            "city_valid": True,
-            "asn_valid": True,
-            "local_version": "1714521600",
-            "local_city_date": "2024-05-01",
-            "local_asn_date": "2024-05-01",
-            "local_display_date": "2024-05-01",
-            "remote_version": None,
-            "update_available": "unknown",
-            "busy": False,
-            "message": "MaxMind GeoLite2 databases detected",
-            "error": None,
-        },
-    )
-
-    app = TapMap(_runtime_ctx(tmp_path))
-    try:
-        modal_state = _modal_state_store_data(app)
-        assert modal_state is None
-    finally:
-        app.close()
-
-
-def test_resolve_maxmind_install_credentials_prefers_ui_values(monkeypatch, tmp_path: Path) -> None:
+def test_resolve_maxmind_credentials_prefers_ui_values(monkeypatch, tmp_path: Path) -> None:
     """UI MaxMind credentials override stored values when both are present."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
@@ -352,7 +296,7 @@ def test_resolve_maxmind_install_credentials_prefers_ui_values(monkeypatch, tmp_
             lambda: ("stored-account", "stored-license"),
         )
 
-        account_id, license_key = app._resolve_maxmind_install_credentials(
+        account_id, license_key = app._resolve_maxmind_credentials(
             "ui-account",
             "ui-license",
         )
@@ -363,7 +307,7 @@ def test_resolve_maxmind_install_credentials_prefers_ui_values(monkeypatch, tmp_
         app.close()
 
 
-def test_resolve_maxmind_install_credentials_falls_back_to_stored_values(
+def test_resolve_maxmind_credentials_falls_back_to_stored_values(
     monkeypatch, tmp_path: Path
 ) -> None:
     """Blank UI MaxMind fields fall back to stored keyring values."""
@@ -375,7 +319,7 @@ def test_resolve_maxmind_install_credentials_falls_back_to_stored_values(
             lambda: ("stored-account", "stored-license"),
         )
 
-        account_id, license_key = app._resolve_maxmind_install_credentials("", "")
+        account_id, license_key = app._resolve_maxmind_credentials("", "")
 
         assert account_id == "stored-account"
         assert license_key == "stored-license"
@@ -405,162 +349,41 @@ def test_install_maxmind_requires_credentials(monkeypatch, tmp_path: Path) -> No
         app.close()
 
 
-def test_install_maxmind_rejects_invalid_credentials(
+@pytest.mark.parametrize(
+    ("validation_error", "expected_error"),
+    [
+        (InvalidCredentialsError("Invalid MaxMind credentials"), "credentials_invalid"),
+        (ValueError("Unable to contact MaxMind."), "credentials_check_failed"),
+    ],
+)
+def test_install_maxmind_keeps_stored_credentials_when_validation_fails(
     monkeypatch,
     tmp_path: Path,
+    fake_keyring: _FakeKeyring,
+    validation_error: ValueError,
+    expected_error: str,
 ) -> None:
-    """Install returns the validator error when credentials are invalid."""
+    """Report rejected and unverifiable credentials apart and keep the stored credentials."""
+    fake_keyring.set_password("tapmap_geolite2", "account_id", "stored-account")
+    fake_keyring.set_password("tapmap_geolite2", "license_key", "stored-license")
+
+    def _raise_validation_error(_account_id: str, _license_key: str) -> None:
+        """Fail validation with the parametrized error."""
+        raise validation_error
+
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        monkeypatch.setattr(
-            app.geodb.maxmind,
-            "stored_credentials",
-            lambda: ("", ""),
-        )
-
-        def _raise_invalid(
-            _account_id: str,
-            _license_key: str,
-        ) -> None:
-            raise ValueError("Invalid MaxMind credentials")
-
-        monkeypatch.setattr(
-            app.geodb.maxmind,
-            "validate_credentials",
-            _raise_invalid,
-        )
+        monkeypatch.setattr(app.geodb.maxmind, "validate_credentials", _raise_validation_error)
 
         response = app._handle_geo_install_maxmind(
             "bad-account",
             "bad-license",
         )
 
-        assert response["error"] == "credentials_invalid"
-        assert response["message"] == "Invalid MaxMind credentials"
-
-    finally:
-        app.close()
-
-def test_startup_geodb_modal_should_close_when_recheck_enables_geoinfo(
-    tmp_path: Path,
-) -> None:
-    """Startup GeoDB modal closes once the post-install snapshot reports geoinfo enabled."""
-    app = TapMap(_runtime_ctx(tmp_path))
-    try:
-        modal_state = {
-            "screen": app.SCR_GEODB_MANAGEMENT,
-            "t": "2026-06-04T00:00:00",
-            "payload": {"startup_required": True},
-        }
-        snapshot = {"runtime_info": {"geoinfo_enabled": True}}
-
-        assert app._startup_geodb_modal_should_close(modal_state, snapshot) is True
-        assert app._startup_geodb_modal_should_close(modal_state, {"runtime_info": {}}) is False
-        assert app._startup_geodb_modal_should_close(None, snapshot) is False
-    finally:
-        app.close()
-
-def test_handle_geo_update_success(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    """Return update response when update and runtime reload succeed."""
-    app = TapMap(_runtime_ctx(tmp_path))
-
-    try:
-        monkeypatch.setattr(
-            app.geodb,
-            "update",
-            lambda: {
-                "provider": "dbip",
-                "message": "Databases are already up to date",
-                "error": None,
-                "checked_at": "2026-06-01T12:00:00",
-            },
-        )
-
-        monkeypatch.setattr(
-            app,
-            "_reload_geodb_runtime",
-            lambda: True,
-        )
-
-        result = app._handle_geo_update()
-
-        assert result["provider"] == "dbip"
-        assert result["error"] is None
-        assert result["message"] == "Databases are already up to date"
-        assert result["checked_at"] == "2026-06-01T12:00:00"
-
-    finally:
-        app.close()
-
-def test_handle_geo_update_reload_failed(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    """Append reload failure when runtime reload fails."""
-    app = TapMap(_runtime_ctx(tmp_path))
-
-    try:
-        monkeypatch.setattr(
-            app.geodb,
-            "update",
-            lambda: {
-                "provider": "dbip",
-                "message": "Databases are already up to date",
-                "error": None,
-                "checked_at": "2026-06-01T12:00:00",
-            },
-        )
-
-        monkeypatch.setattr(
-            app,
-            "_reload_geodb_runtime",
-            lambda: False,
-        )
-
-        result = app._handle_geo_update()
-
-        assert result["provider"] == "dbip"
-        assert result["error"] == "reload_failed"
-        assert result["message"] == (
-            "Databases are already up to date Runtime reload failed."
-        )
-
-    finally:
-        app.close()
-
-def test_handle_geo_update_preserves_original_error(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    """Keep update failure information when update already failed."""
-    app = TapMap(_runtime_ctx(tmp_path))
-
-    try:
-        monkeypatch.setattr(
-            app.geodb,
-            "update",
-            lambda: {
-                "provider": "dbip",
-                "message": "Unable to update databases",
-                "error": "download_failed",
-                "checked_at": "2026-06-01T12:00:00",
-            },
-        )
-
-        monkeypatch.setattr(
-            app,
-            "_reload_geodb_runtime",
-            lambda: True,
-        )
-
-        result = app._handle_geo_update()
-
-        assert result["provider"] == "dbip"
-        assert result["error"] == "download_failed"
-        assert result["message"] == "Unable to update databases"
+        assert response["error"] == expected_error
+        assert response["message"] == str(validation_error)
+        assert app.geodb.maxmind.stored_credentials() == ("stored-account", "stored-license")
+        assert app._has_maxmind_credentials is True
 
     finally:
         app.close()
@@ -709,7 +532,7 @@ def test_notifications_button_present_in_layout(tmp_path: Path) -> None:
     """Render the Notifications control in the menu layout."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        assert _component_exists(app.app.layout, "menu_notifications") is True
+        assert _component_exists(app.app.layout(), "menu_notifications") is True
     finally:
         app.close()
 
@@ -773,7 +596,7 @@ def test_autostart_button_present_on_windows_desktop(tmp_path: Path, monkeypatch
 
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        assert _component_exists(app.app.layout, "menu_autostart") is True
+        assert _component_exists(app.app.layout(), "menu_autostart") is True
     finally:
         app.close()
 
@@ -784,7 +607,7 @@ def test_autostart_button_absent_on_unsupported_platform(tmp_path: Path, monkeyp
 
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        assert _component_exists(app.app.layout, "menu_autostart") is False
+        assert _component_exists(app.app.layout(), "menu_autostart") is False
     finally:
         app.close()
 
@@ -795,7 +618,7 @@ def test_autostart_button_absent_for_docker(tmp_path: Path, monkeypatch) -> None
 
     app = TapMap(_runtime_ctx(tmp_path, is_docker=True))
     try:
-        assert _component_exists(app.app.layout, "menu_autostart") is False
+        assert _component_exists(app.app.layout(), "menu_autostart") is False
     finally:
         app.close()
 
@@ -806,7 +629,7 @@ def test_autostart_button_disabled_for_a_source_run(tmp_path: Path, monkeypatch)
 
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        button = _find_component(app.app.layout, "menu_autostart")
+        button = _find_component(app.app.layout(), "menu_autostart")
         assert button is not None
         assert button.disabled is True
     finally:
@@ -827,7 +650,7 @@ def test_initial_autostart_disabled_reflects_click_action_not_is_frozen(
     runtime_ctx = dataclasses.replace(_runtime_ctx(tmp_path), is_frozen=True)
     app = TapMap(runtime_ctx)
     try:
-        button = _find_component(app.app.layout, "menu_autostart")
+        button = _find_component(app.app.layout(), "menu_autostart")
         assert button is not None
         assert button.disabled is True
         assert "is-checked" in button.className
@@ -960,7 +783,7 @@ def test_autostart_button_present_on_macos_desktop(tmp_path: Path, monkeypatch) 
 
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        assert _component_exists(app.app.layout, "menu_autostart") is True
+        assert _component_exists(app.app.layout(), "menu_autostart") is True
     finally:
         app.close()
 
@@ -1313,7 +1136,7 @@ def test_autostart_button_present_on_linux_desktop(tmp_path: Path, monkeypatch) 
 
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        assert _component_exists(app.app.layout, "menu_autostart") is True
+        assert _component_exists(app.app.layout(), "menu_autostart") is True
     finally:
         app.close()
 
@@ -1553,6 +1376,8 @@ def test_run_without_tray_polls_without_a_browser_and_activates_notifications(
         app_module, "start_server_thread", lambda *_args: SimpleNamespace(join=lambda: None)
     )
     monkeypatch.setattr(app, "_decide_browser_open", lambda *_args: None)
+    # No download: the empty data directory has no valid pair.
+    monkeypatch.setattr(app, "_auto_install_dbip", lambda: None)
     monkeypatch.setattr(app.lifecycle, "install_signal_handlers", lambda: None)
     monkeypatch.setattr(app.lifecycle, "wait_for_shutdown", lambda: first_poll_done.wait(5))
     app.model.snapshot = _snapshot

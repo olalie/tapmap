@@ -21,6 +21,19 @@ def service_key(ip: str, port: int) -> str:
     return f"{ip}|{port}"
 
 
+def merge_protocol(entry: dict[str, Any], proto: str) -> None:
+    """Add a protocol if not already present, keeping the protocols sorted."""
+    protocols = entry["protocols"]
+    if proto not in protocols:
+        protocols.append(proto)
+        protocols.sort()
+
+
+def format_protocols(entry: dict[str, Any]) -> str:
+    """Format the observed protocols."""
+    return ", ".join(entry["protocols"])
+
+
 def new_application(exe: str | None, filesystem_key: str | None) -> dict[str, Any]:
     """Return a new, empty application record for one executable path in one filesystem."""
     return {

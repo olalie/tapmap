@@ -1,169 +1,136 @@
-"""Define cache counters for the TapMap status line.
+"""Count the cached sockets and services shown in the status line.
 
-Accumulate unique items across snapshots and expose these counters:
+Record only what the service caches do not hold: the sockets per service and the
+LAN/LOCAL services. Count mapped and unmapped services from ConnectionState and
+UnmappedState.
 
 SOCK: unique sockets (proto, IP, port, PID or process)
-SERV: unique services (proto, IP, port)
-MAP: public services with valid (lat, lon)
-UNM: public services without (lat, lon)
+SERV: unique services (proto, IP, port), MAP + UNM + LOC
+MAP: public services in the map cache
+UNM: public services in the Unmapped cache
 LOC: LAN and loopback services
-
-SERV is derived from SOCK by ignoring PID and process.
 """
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, TypedDict
 
 from .normalization import safe_str
-
-Proto = str
-Ip = str
-Port = int
-Owner = str
-
-SocketKey = tuple[Proto, Ip, Port, Owner]
-ServiceKey = tuple[Proto, Ip, Port]
+from .service_entries import format_protocols, merge_protocol, service_key
 
 
-class StatusCacheItem(TypedDict, total=False):
-    """Socket/service fields used by StatusCache.update()."""
+class StatusCounts(TypedDict):
+    """CACHE counters for the status line and the cache export."""
 
-    ip: str
-    port: int
-    proto: str
-    pid: int
-    process_name: str
-    service_scope: str
-    lat: float
-    lon: float
+    sock: int
+    serv: int
+    map: int
+    unm: int
+    loc: int
 
 
-@dataclass
+def format_counts(counts: StatusCounts) -> str:
+    """Format the CACHE counters for the status line and the cache export."""
+    return (
+        f"SOCK {counts['sock']} "
+        f"SERV {counts['serv']} "
+        f"MAP {counts['map']} "
+        f"UNM {counts['unm']} "
+        f"LOC {counts['loc']}"
+    )
+
+
+def _protocol_count(entries: Mapping[str, dict[str, Any]]) -> int:
+    """Return the number of (protocol, IP, port) services in entries."""
+    return sum(len(entry["protocols"]) for entry in entries.values())
+
+
 class StatusCache:
-    """Accumulate unique socket and service keys across snapshots."""
+    """Track cached sockets and local services."""
 
-    sock: set[SocketKey] = field(default_factory=set)
-    serv: set[ServiceKey] = field(default_factory=set)
-    map: set[ServiceKey] = field(default_factory=set)
-    unm: set[ServiceKey] = field(default_factory=set)
-    loc: set[ServiceKey] = field(default_factory=set)
+    def __init__(self, cache_retention_min: int = 0) -> None:
+        """Initialize the status cache with the configured retention period."""
+        self.cache_retention_min = int(cache_retention_min)
+        self._sockets: dict[str, set[tuple[str, str]]] = {}
+        # {"protocols": [...], "last_seen": seconds}, the cache-entry shape plus retention time.
+        self._local_services: dict[str, dict[str, Any]] = {}
 
     def clear(self) -> None:
-        """Clear cached key sets."""
-        self.sock.clear()
-        self.serv.clear()
-        self.map.clear()
-        self.unm.clear()
-        self.loc.clear()
+        """Remove all recorded sockets and LAN/LOCAL services."""
+        self._sockets.clear()
+        self._local_services.clear()
 
-    def update(self, connections: Sequence[StatusCacheItem]) -> None:
-        """Merge snapshot connections into the cache.
+    def update(
+        self,
+        connections: Sequence[dict[str, Any]],
+        *,
+        mapped_cache: Mapping[str, Any],
+        unmapped_cache: Mapping[str, Any],
+    ) -> None:
+        """Record observed sockets and local services, then apply retention.
 
-        Required keys:
-            ip: str
-            port: int
-
-        Optional keys:
-            proto: 'tcp' or 'udp' (default 'tcp')
-            pid: int
-            process_name: str
-            service_scope: 'PUBLIC', 'LAN', 'LOCAL', or 'UNKNOWN'
-            lat, lon: numeric coordinates for PUBLIC services
+        Call after the snapshot has been merged into mapped_cache and unmapped_cache.
+        Skip connections with UNKNOWN scope or a port of 0 or less, as the caches do.
         """
+        now = datetime.now().timestamp()
         for item in connections:
-            ip = item.get("ip")
-            if not isinstance(ip, str) or not ip:
+            scope = item["service_scope"]
+            port = item["port"]
+            if scope == "UNKNOWN" or port <= 0:
                 continue
 
-            port_raw = item.get("port")
-            try:
-                port = int(port_raw)
-            except (TypeError, ValueError):
-                continue
-            if port <= 0:
-                continue
-
-            proto = self._normalize_proto(item.get("proto"))
-
-            service_key: ServiceKey = (proto, ip, port)
-            self.serv.add(service_key)
-
+            key = service_key(item["ip"], port)
+            proto = item["proto"]
             owner = self._owner_label(item.get("pid"), item.get("process_name"))
-            socket_key: SocketKey = (proto, ip, port, owner)
-            self.sock.add(socket_key)
+            self._sockets.setdefault(key, set()).add((proto, owner))
 
-            scope_u = self._normalize_scope(item.get("service_scope"))
+            if scope in {"LAN", "LOCAL"}:
+                record = self._local_services.setdefault(key, {"protocols": []})
+                merge_protocol(record, proto)
+                record["last_seen"] = now
 
-            if scope_u in {"LAN", "LOCAL"}:
-                self.loc.add(service_key)
-                continue
+        self._prune(now, mapped_cache, unmapped_cache)
 
-            if scope_u == "UNKNOWN":
-                continue
-
-            if scope_u != "PUBLIC":
-                continue
-
-            if self._has_geo(item.get("lat"), item.get("lon")):
-                self.map.add(service_key)
-            else:
-                self.unm.add(service_key)
-
-    def format_chain(self) -> str:
-        """Format cache counters for the status line."""
-        return (
-            f"SOCK {len(self.sock)} "
-            f"SERV {len(self.serv)} "
-            f"MAP {len(self.map)} "
-            f"UNM {len(self.unm)} "
-            f"LOC {len(self.loc)}"
-        )
-
-    def to_store(self) -> dict[str, Any]:
-        """Convert key sets to JSON-friendly lists for Dash stores."""
+    def counts(
+        self, *, mapped_cache: Mapping[str, Any], unmapped_cache: Mapping[str, Any]
+    ) -> StatusCounts:
+        """Return the CACHE counters for the current cache contents."""
+        mapped = _protocol_count(mapped_cache)
+        unmapped = _protocol_count(unmapped_cache)
+        local = _protocol_count(self._local_services)
         return {
-            "sock": [list(x) for x in sorted(self.sock)],
-            "serv": [list(x) for x in sorted(self.serv)],
-            "map": [list(x) for x in sorted(self.map)],
-            "unm": [list(x) for x in sorted(self.unm)],
-            "loc": [list(x) for x in sorted(self.loc)],
+            "sock": sum(len(owners) for owners in self._sockets.values()),
+            "serv": mapped + unmapped + local,
+            "map": mapped,
+            "unm": unmapped,
+            "loc": local,
         }
 
-    @classmethod
-    def from_store(cls, data: Any) -> StatusCache:
-        """Build StatusCache from Dash store data."""
-        cache = cls()
-        if not isinstance(data, dict):
-            return cache
+    def _prune(
+        self, now: float, mapped_cache: Mapping[str, Any], unmapped_cache: Mapping[str, Any]
+    ) -> None:
+        """Drop LAN/LOCAL services past retention and sockets whose service is gone."""
+        if self.cache_retention_min <= 0:
+            return
 
-        cache.sock = cls._read_sock(data.get("sock"))
-        cache.serv = cls._read_serv(data.get("serv"))
-        cache.map = cls._read_serv(data.get("map"))
-        cache.unm = cls._read_serv(data.get("unm"))
-        cache.loc = cls._read_serv(data.get("loc"))
-        return cache
+        cutoff = now - self.cache_retention_min * 60
+        local = self._local_services
+        for key in [key for key, record in local.items() if record["last_seen"] < cutoff]:
+            del local[key]
 
-    @staticmethod
-    def _normalize_proto(value: Any) -> str:
-        p = str(value).lower().strip() if value else "tcp"
-        return p if p in {"tcp", "udp"} else "tcp"
-
-    @staticmethod
-    def _normalize_scope(value: Any) -> str:
-        s = str(value).upper().strip() if isinstance(value, str) else ""
-        return s if s in {"PUBLIC", "LAN", "LOCAL"} else "UNKNOWN"
-
-    @staticmethod
-    def _has_geo(lat: Any, lon: Any) -> bool:
-        return isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+        # Public sockets follow the service caches, which apply the same retention.
+        for key in [
+            key
+            for key in self._sockets
+            if key not in mapped_cache and key not in unmapped_cache and key not in local
+        ]:
+            del self._sockets[key]
 
     @staticmethod
     def _owner_label(pid: Any, process_name: Any) -> str:
+        """Return the socket owner: "pid:N", else "proc:name", else "proc:Unknown"."""
         try:
             pid_i = int(pid)
             if pid_i >= 0:
@@ -173,61 +140,6 @@ class StatusCache:
 
         name = str(process_name).strip() if process_name else ""
         return f"proc:{name}" if name else "proc:Unknown"
-
-    @staticmethod
-    def _read_serv(value: Any) -> set[ServiceKey]:
-        if not isinstance(value, list):
-            return set()
-
-        out: set[ServiceKey] = set()
-        for item in value:
-            if not isinstance(item, (list, tuple)) or len(item) != 3:
-                continue
-
-            proto, ip, port = item
-            p = StatusCache._normalize_proto(proto)
-
-            if not isinstance(ip, str) or not ip:
-                continue
-
-            try:
-                port_i = int(port)
-            except (TypeError, ValueError):
-                continue
-            if port_i <= 0:
-                continue
-
-            out.add((p, ip, port_i))
-        return out
-
-    @staticmethod
-    def _read_sock(value: Any) -> set[SocketKey]:
-        if not isinstance(value, list):
-            return set()
-
-        out: set[SocketKey] = set()
-        for item in value:
-            if not isinstance(item, (list, tuple)) or len(item) != 4:
-                continue
-
-            proto, ip, port, owner = item
-            p = StatusCache._normalize_proto(proto)
-
-            if not isinstance(ip, str) or not ip:
-                continue
-
-            try:
-                port_i = int(port)
-            except (TypeError, ValueError):
-                continue
-            if port_i <= 0:
-                continue
-
-            owner_s = str(owner).strip() if owner else ""
-            owner_s = owner_s if owner_s else "proc:Unknown"
-
-            out.add((p, ip, port_i, owner_s))
-        return out
 
     @staticmethod
     def _key_ip_port(key: Any) -> tuple[str, int]:
@@ -279,24 +191,25 @@ class StatusCache:
 
         return ", ".join(parts) if parts else "-"
 
+    @staticmethod
     def format_ui_cache_text(
-        self,
         ui_cache: dict[str, Any],
+        counts: StatusCounts,
         *,
         title: str = "UI CACHE",
         header: str | None = None,
     ) -> str:
-        """Format UI cache snapshot as a plain-text string."""
+        """Format the map cache with the CACHE counters as a plain-text export."""
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         cache = ui_cache if isinstance(ui_cache, dict) else {}
 
         lines: list[str] = []
         lines.append(header if header is not None else f"\n{title} ({ts})")
-        lines.append(f"CACHE: {self.format_chain()}")
+        lines.append(f"CACHE: {format_counts(counts)}")
         lines.append(f"Cache entries: {len(cache)}")
 
-        for key in sorted(cache.keys(), key=self._key_ip_port):
+        for key in sorted(cache.keys(), key=StatusCache._key_ip_port):
             entry = cache.get(key)
             if not isinstance(entry, dict):
                 continue
@@ -306,21 +219,15 @@ class StatusCache:
             port = entry.get("port")
             port_txt = str(int(port)) if isinstance(port, int) else "-"
 
-            proto = self._normalize_proto(entry.get("proto"))
-
             asn_org = safe_str(entry.get("asn_org")) or "-"
             city = safe_str(entry.get("city")) or ""
             country = safe_str(entry.get("country")) or ""
             place = ", ".join([x for x in [city, country] if x]) or "-"
 
-            procs_txt = self._format_procs_with_pids(entry)
+            procs_txt = StatusCache._format_procs_with_pids(entry)
 
             addr = f"{ip}:{port_txt}"
-            lines.append(f"{addr:<22} ({proto})  procs={procs_txt}  {asn_org}  place={place}")
+            protocols = format_protocols(entry)
+            lines.append(f"{addr:<22} ({protocols})  procs={procs_txt}  {asn_org}  place={place}")
 
         return "\n".join(lines)
-
-    def show_ui_cache(self, ui_cache: dict[str, Any], *, title: str = "UI CACHE") -> None:
-        """Show UI cache snapshot in terminal log."""
-        logger = logging.getLogger("tapmap.cache")
-        logger.info(self.format_ui_cache_text(ui_cache, title=title))
