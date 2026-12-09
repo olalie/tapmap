@@ -387,7 +387,7 @@ MIT License
 Many thanks to the community members who reported bugs, tested pre-release builds, and suggested improvements.
 
 - @zero77 for reporting the Debian Forky startup crash and thoroughly testing diagnostic builds, system tray behavior, and the final fix.
-- @Phil353556 for reporting the Ubuntu 24.04 startup failure and testing the fix.
+- @Phil353556 for reporting the Ubuntu 24.04 startup failure, testing the fix, testing Docker on Raspberry Pi, and suggesting improvements to Docker logging and documentation.
 - @dylanpulver for the detailed analysis of Linux build compatibility and library conflicts.
 
 - @sersora0986 for reporting the Dash renderer performance issue and testing diagnostic builds to help identify the cause.
