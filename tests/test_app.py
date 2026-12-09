@@ -1294,6 +1294,21 @@ def test_render_geodb_status_shows_only_progress_while_installing_dbip(
         app.close()
 
 
+def test_render_geodb_status_skips_the_closing_startup_modal(tmp_path: Path) -> None:
+    """Render nothing for a closing startup modal; render a menu-opened modal."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
+        app.model.geoinfo = MagicMock(provider="maxmind")
+        menu_modal = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+        startup_modal = {**menu_modal, "payload": {"is_startup": True}}
+
+        assert app._render_geodb_status(_geodb_state(None), startup_modal) is None
+        assert app._render_geodb_status(_geodb_state(None), menu_modal) is not None
+    finally:
+        app.close()
+
+
 def test_render_geodb_status_offers_a_switch_and_reports_a_failed_reload(tmp_path: Path) -> None:
     """Offer a switch for open DB-IP readers; report a different disk pair and disable Update."""
     app = TapMap(_runtime_ctx(tmp_path))

@@ -1026,11 +1026,17 @@ class TapMap:
         geodb_state: dict[str, Any] | None,
         modal_state_data: dict[str, Any] | None,
     ) -> list[Any] | None:
-        """Return GeoDB content, or None when its management screen is not open."""
+        """Return GeoDB content, or None when its management screen is not open.
+
+        Return None also when the startup modal is closing.
+        """
         if not isinstance(modal_state_data, dict):
             return None
 
         if modal_state_data.get("screen") != self.SCR_GEODB_MANAGEMENT:
+            return None
+
+        if self._startup_geodb_modal_should_close(modal_state_data, geodb_state):
             return None
 
         return self._geodb_management_children(
