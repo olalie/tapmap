@@ -674,10 +674,12 @@ class ModalTextBuilder:
                 for action in GEODB_PROGRESS_TEXT
             }
             is_running = running_action is not None
+            is_load_failed = False
             if is_running:
                 status_text = progress_text[running_action]
             elif is_provider_mismatch and not status_text:
                 status_text = "Databases could not be loaded. Recheck databases."
+                is_load_failed = True
 
             is_dbip_install_failed = (
                 bool(geodb_error) and geodb_event.get("action") == "install_dbip"
@@ -686,7 +688,7 @@ class ModalTextBuilder:
             if is_running:
                 # Same class assets/geodb.js sets on click; keeps the spinner across re-renders.
                 status_class += " geodb-running"
-            elif geodb_error:
+            elif geodb_error or is_load_failed:
                 status_class += " mx-status__value--error"
             maxmind_credentials = self._maxmind_credentials(
                 is_docker=is_docker,
@@ -704,6 +706,8 @@ class ModalTextBuilder:
                 key=checked_at,
                 className=status_class,
             )
+            if no_provider and running_action == "install_dbip":
+                return [self._h1("GeoIP Database Management"), status_line]
             if no_provider:
                 return [
                     self._h1("GeoIP Database Management"),

@@ -819,7 +819,7 @@ def test_layout_reflects_a_running_auto_install(tmp_path: Path) -> None:
         status = _find_by_id(layout, "geodb-status-text")
         assert status.children == "Installing DB-IP Lite…"
         assert "geodb-running" in status.className
-        assert _find_by_id(layout, "btn_install_dbip").disabled is True
+        assert _find_by_id(layout, "btn_install_dbip") is None
     finally:
         app.close()
 
@@ -1258,13 +1258,38 @@ def test_render_geodb_status_shows_progress_and_disables_operations_while_runnin
     try:
         modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
 
-        children = app._render_geodb_status(_geodb_state(None, "install_dbip"), modal_state)
+        children = app._render_geodb_status(_geodb_state(None, "install_maxmind"), modal_state)
 
-        assert _find_by_id(children, "geodb-status-text").children == "Installing DB-IP Lite…"
+        status_text = _find_by_id(children, "geodb-status-text").children
+        assert status_text == "Installing MaxMind GeoLite2…"
         for button_id in ("btn_install_dbip", "btn_install_maxmind", "btn_check_databases"):
             assert _find_by_id(children, button_id).disabled is True
         install_button = _find_by_id(children, "btn_install_dbip")
         assert getattr(install_button, "data-progress") == "Installing DB-IP Lite…"
+    finally:
+        app.close()
+
+
+def test_render_geodb_status_shows_only_progress_while_installing_dbip(
+    tmp_path: Path,
+) -> None:
+    """Show only the title and progress line while DB-IP installs without a provider."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+
+        children = app._render_geodb_status(_geodb_state(None, "install_dbip"), modal_state)
+
+        status = _find_by_id(children, "geodb-status-text")
+        assert status.children == "Installing DB-IP Lite…"
+        assert status.className == "mx-status__value geodb-running"
+        for element_id in (
+            "btn_install_dbip",
+            "btn_install_maxmind",
+            "btn_check_databases",
+            "input_maxmind_account_id",
+        ):
+            assert _find_by_id(children, element_id) is None
     finally:
         app.close()
 
@@ -1279,9 +1304,9 @@ def test_render_geodb_status_offers_a_switch_and_reports_a_failed_reload(tmp_pat
 
         children = app._render_geodb_status(_geodb_state(None), modal_state)
 
-        assert _find_by_id(children, "geodb-status-text").children == (
-            "Databases could not be loaded. Recheck databases."
-        )
+        status = _find_by_id(children, "geodb-status-text")
+        assert status.children == "Databases could not be loaded. Recheck databases."
+        assert status.className == "mx-status__value mx-status__value--error"
         assert _find_by_id(children, "btn_install_maxmind").children == "Switch to MaxMind GeoLite2"
         assert _find_by_id(children, "input_maxmind_account_id") is not None
         assert _find_by_id(children, "btn_update_databases").disabled is True

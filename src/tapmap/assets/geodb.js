@@ -13,5 +13,6 @@ document.addEventListener("click", (event) => {
     }
 
     status.textContent = button.dataset.progress;
+    status.classList.remove("mx-status__value--error");
     status.classList.add("geodb-running");
 });

@@ -626,7 +626,7 @@ summary.mx-acc-header:hover {
 }
 
 .mx-status__value {
-  color: var(--mx-green);
+  color: #ffffff;
   min-height: 1.4em;
   margin: 0 0 12px 0;
 }
