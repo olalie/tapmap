@@ -1,0 +1,55 @@
+name: Windows Build
+
+# Unsigned build. Runs without signing credentials, OIDC or the
+# windows-signing environment, so it is safe for pull requests from forks.
+
+on:
+  workflow_call:
+    inputs:
+      upload-onedir:
+        description: Upload the PyInstaller onedir build for packaging
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Build
+        shell: pwsh
+        run: python tools/build.py
+
+      - name: Show build output
+        shell: pwsh
+        run: |
+          Get-ChildItem dist
+
+      - name: Upload application build
+        if: inputs.upload-onedir
+        uses: actions/upload-artifact@v7
+        with:
+          # Outside the release asset pattern in release.yml.
+          name: windows-onedir
+          path: dist/tapmap
+          # The onedir build contains dotfiles such as .gitkeep.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1

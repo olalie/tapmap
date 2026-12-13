@@ -13,10 +13,35 @@ on:
       package:
         type: boolean
         default: false
+    secrets:
+      SIGNPATH_API_TOKEN:
+        required: false
+
+# Callers must grant id-token: write; pull requests use windows-build.yml.
+permissions: {}
 
 jobs:
   build:
+    uses: ./.github/workflows/windows-build.yml
+    permissions:
+      contents: read
+    with:
+      upload-onedir: ${{ inputs.package }}
+
+  # Separate job: signing access never shares a runner with build
+  # dependencies, tests, PyInstaller hooks or the built application.
+  package:
+    needs: build
+    if: inputs.package
     runs-on: windows-latest
+    environment: windows-signing
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      TAPMAP_SIGNING_PROVIDER: ${{ vars.WINDOWS_SIGNING_PROVIDER || 'microsoft' }}
 
     steps:
       - name: Checkout repository
@@ -27,31 +52,35 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install dependencies
-        shell: pwsh
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-build.txt
+      - name: Download application build
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-onedir
+          path: dist/tapmap
 
-      - name: Build
+      - name: Azure login (OIDC)
+        if: env.TAPMAP_SIGNING_PROVIDER == 'microsoft'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign and package
         shell: pwsh
         env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-        run: |
-          if ("${{ inputs.package }}" -eq "true") {
-            python tools/build.py --package
-          }
-          else {
-            python tools/build.py
-          }
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          SIGNPATH_SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
+          SIGNPATH_API_TOKEN: ${{ env.TAPMAP_SIGNING_PROVIDER == 'signpath' && secrets.SIGNPATH_API_TOKEN || '' }}
+        run: python tools/build.py --package-only
 
-      - name: Show build output
+      - name: Show package output
         shell: pwsh
         run: |
           Get-ChildItem dist
 
       - name: Upload installer
-        if: inputs.package
         uses: actions/upload-artifact@v7
         with:
           name: tapmap-windows-setup
@@ -59,3 +88,49 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 7
+
+  # Unprivileged: verifies the shipped installer, installs it, and verifies
+  # the application and uninstaller as delivered. Setup writes unins000.exe
+  # at install time, so only the installed copy is the delivered uninstaller.
+  verify:
+    needs: package
+    runs-on: windows-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download installer
+        uses: actions/download-artifact@v8
+        with:
+          pattern: TapMap-*-windows-x64-Setup.exe
+          path: installer
+          merge-multiple: true
+
+      - name: Verify, install and verify signatures
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem installer -Filter "TapMap-*-windows-x64-Setup.exe")
+          if ($installer.Count -ne 1) {
+            throw "Expected one installer, found $($installer.Count)."
+          }
+          $installerPath = $installer[0].FullName
+
+          # Never execute an installer that fails verification.
+          & tools/verify_signature.ps1 -File $installerPath
+
+          $installDir = Join-Path $env:RUNNER_TEMP "TapMap"
+          $process = Start-Process `
+            -FilePath $installerPath `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir" `
+            -Wait `
+            -PassThru
+          if ($process.ExitCode -ne 0) {
+            throw "Installer failed with exit code $($process.ExitCode)."
+          }
+
+          & tools/verify_signature.ps1 -File (Join-Path $installDir "tapmap.exe")
+          & tools/verify_signature.ps1 -File (Join-Path $installDir "unins000.exe")

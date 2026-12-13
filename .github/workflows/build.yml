@@ -28,7 +28,7 @@ jobs:
 
   windows:
     name: Windows Build
-    uses: ./.github/workflows/pipeline-windows.yml
+    uses: ./.github/workflows/windows-build.yml
 
   macos-arm64:
     name: macOS (Apple Silicon)

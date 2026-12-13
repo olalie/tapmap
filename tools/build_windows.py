@@ -7,16 +7,20 @@ Pipeline
 3. Run automated tests.
 4. Build the application with PyInstaller.
 5. Verify the application build.
-6. (Optional) Package the application as an Inno Setup installer.
+6. (Optional) Sign the application and package it as an Inno Setup installer.
 7. (Optional) Verify the packaged release.
 
 Implementation
 --------------
 - Entry point: python tools/build.py [--package]
+- Package an existing build: python tools/build.py --package-only
+  (steps 5-7 only; dist is neither cleaned nor rebuilt).
 - Application is built as a PyInstaller onedir distribution.
 - The installer is created with Inno Setup (TapMap.iss).
-- Release packages are code signed using SignPath.
-- Packaging requires the SIGNPATH_API_TOKEN environment variable.
+- tools/signtool.ps1 signs tapmap.exe, the uninstaller and the installer
+  with the provider selected by TAPMAP_SIGNING_PROVIDER, and verifies
+  each signed file.
+- Packaging requires PowerShell 7 (pwsh) and Inno Setup (iscc).
 """
 
 from datetime import date
@@ -28,7 +32,6 @@ from build_common import (
     PACKAGE_DIR,
     PROJECT_ROOT,
     build_application,
-    powershell,
     project_metadata,
     require_tool,
     rm_tree,
@@ -39,6 +42,10 @@ from build_common import (
 WINDOWS_DIR = PROJECT_ROOT / "tools" / "windows"
 VERSION_TEMPLATE = WINDOWS_DIR / "file_version_info.template"
 VERSION_FILE = WINDOWS_DIR / "file_version_info.txt"
+SIGN_SCRIPT = PROJECT_ROOT / "tools" / "signtool.ps1"
+
+# The signing script requires PowerShell 7.
+POWERSHELL = "pwsh"
 
 
 def clean() -> None:
@@ -100,22 +107,13 @@ def verify_application() -> None:
 
 
 def sign_application() -> None:
-    """Sign the application executable."""
-    ps = powershell()
-    require_tool(ps)
+    """Sign and verify the application executable."""
+    require_tool(POWERSHELL)
 
     exe = expected_output_file()
 
     run(
-        [
-            ps,
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(PROJECT_ROOT / "tools" / "signtool.ps1"),
-            "-File",
-            str(exe),
-        ],
+        [POWERSHELL, "-ExecutionPolicy", "Bypass", "-File", str(SIGN_SCRIPT), "-File", str(exe)],
         capture_output=True,
     )
 
@@ -134,16 +132,14 @@ def package_release() -> None:
     output = setup_name(version)
     exe = expected_output_file()
     icon = PROJECT_ROOT / "src" / "tapmap" / "assets" / "tapmap.ico"
-    sign_script = PROJECT_ROOT / "tools" / "signtool.ps1"
 
-    ps = powershell()
-    require_tool(ps)
+    require_tool(POWERSHELL)
     require_tool("iscc")
 
     run(
         [
             "iscc",
-            f"/Ssigntool={ps} -ExecutionPolicy Bypass -File $q{sign_script}$q $f",
+            f"/Ssigntool={POWERSHELL} -ExecutionPolicy Bypass -File $q{SIGN_SCRIPT}$q $f",
             f"/DMyAppVersion={version}",
             f"/DMyAppExePath={exe}",
             f"/DMySetupIcon={icon}",
@@ -168,6 +164,19 @@ def verify_package() -> None:
     print(f"[OK] Verified package ({package.name})")
 
 
+def package_build() -> None:
+    """Sign, package and verify the existing application build in DIST_DIR.
+
+    Raises:
+        FileNotFoundError: If the application build or package is missing.
+        subprocess.CalledProcessError: If signing, packaging or verification fails.
+    """
+    verify_application()
+    sign_application()
+    package_release()
+    verify_package()
+
+
 def pipeline(package: bool = False) -> None:
     """Build the Windows application and installer."""
     setup()
@@ -176,6 +185,4 @@ def pipeline(package: bool = False) -> None:
     build_application()
     verify_application()
     if package:
-        sign_application()
-        package_release()
-        verify_package()
+        package_build()
