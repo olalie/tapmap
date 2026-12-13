@@ -302,7 +302,7 @@ SignPath's `test-signing` policy is retired and is rejected before any signing r
 
 Signing configuration and verification are separate. For Microsoft Artifact Signing, `tools/signtool.ps1` configures a SHA-256 file digest and an RFC 3161 timestamp with a SHA-256 digest. Verification deliberately does not enforce digest algorithms or timestamp format. A SignPath production policy, including its digest and timestamp settings, manual approval, and origin verification, must be reviewed separately.
 
-A complete local package run with Microsoft Artifact Signing has been verified. `tapmap.exe`, the installer, and the uninstaller (`unins000.exe`) had valid Authenticode signatures with the expected publisher and timestamps. The installer installed TapMap, TapMap started, and TapMap's own signature verification worked. Signing in GitHub Actions has not been tested.
+Microsoft Artifact Signing has been verified both locally and in GitHub Actions. The application, installer, and uninstaller had valid Authenticode signatures with the expected publisher and timestamps. Installation and application startup were tested successfully.
 
 ### Signing in GitHub Actions
 

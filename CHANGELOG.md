@@ -1,5 +1,20 @@
 # Unreleased
 
+### Packaging
+- Replace Windows test signing with production code signing using Microsoft Artifact Signing.
+- Verify the digital signatures of the application, installer and uninstaller.
+
+### CI
+- Separate Windows building, signing and verification into independent jobs.
+- Authenticate with Microsoft Artifact Signing through OpenID Connect without permanent credentials.
+
+### Fixes
+- Prevent subprocess output decoding errors during builds and packaging.
+
+### Documentation
+- Add a cross-platform Build Guide covering development, building, packaging, signing and release workflows.
+- Update Windows SmartScreen and installation instructions.
+
 ## 1.16.0 - 2026-12-09
 
 ### Features

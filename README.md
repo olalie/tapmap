@@ -37,7 +37,9 @@ Install with WinGet:
 
 Alternatively, download and run the Windows installer from the [Releases page](https://github.com/olalie/tapmap/releases).
 
-Windows may show a SmartScreen warning the first time you open the installer. See [Windows SmartScreen](#windows-smartscreen).
+Before upgrading, quit TapMap using the system tray icon.
+
+Windows may still show a SmartScreen warning. See [Windows SmartScreen](#windows-smartscreen).
 
 **macOS**
 
@@ -291,6 +293,8 @@ Available downloads:
 - macOS (Intel)
 - Docker image (linux/amd64 and linux/arm64), from [Docker Hub](https://hub.docker.com/r/olalie/tapmap)
 
+Windows and macOS releases are digitally signed by TIP Teknologi i Praksis AS. macOS releases are also notarized by Apple.
+
 Tested on:
 
 - Windows 11
@@ -314,14 +318,13 @@ Command-line options:
 
 ## Windows SmartScreen
 
-Windows may show a SmartScreen warning the first time you run the TapMap installer.
+Although the TapMap installer is digitally signed, Microsoft Defender SmartScreen may still show a warning until sufficient reputation has been established.
 
-This can happen until Windows has built enough reputation for the installer.
-
-To continue:
+If Windows displays a SmartScreen warning when running the installer:
 
 1. Click **More info**.
-2. Click **Run anyway**.
+2. Verify that the publisher is TIP Teknologi i Praksis AS.
+3. Click **Run anyway**.
 
 ---
 
