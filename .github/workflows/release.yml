@@ -8,7 +8,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   docker:
@@ -24,9 +24,13 @@ jobs:
   windows:
     name: Windows Build
     uses: ./.github/workflows/pipeline-windows.yml
+    permissions:
+      contents: read
+      id-token: write
     with:
       package: true
-    secrets: inherit
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
 
   macos-arm64:
     name: macOS (Apple Silicon)
@@ -54,6 +58,9 @@ jobs:
       - macos-x86_64
 
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository

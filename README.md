@@ -37,7 +37,9 @@ Install with WinGet:
 
 Alternatively, download and run the Windows installer from the [Releases page](https://github.com/olalie/tapmap/releases).
 
-Windows may show a SmartScreen warning the first time you open the installer. See [Windows SmartScreen](#windows-smartscreen).
+Before upgrading, quit TapMap using the system tray icon.
+
+Windows may still show a SmartScreen warning. See [Windows SmartScreen](#windows-smartscreen).
 
 **macOS**
 
@@ -203,6 +205,7 @@ Additional documentation:
 - [Desktop Notifications](https://olalie.github.io/tapmap/desktop-notifications/)
 - [MQTT](https://olalie.github.io/tapmap/mqtt/)
 - [Docker](https://olalie.github.io/tapmap/docker/)
+- [Build Guide](https://olalie.github.io/tapmap/build/)
 - [Backend Testing](https://olalie.github.io/tapmap/backend-testing/)
 - [Privacy Policy](https://olalie.github.io/tapmap/privacy/)
 
@@ -278,7 +281,7 @@ For details, see [PRIVACY.md](PRIVACY.md).
 
 ---
 
-## Platforms and builds
+## Platforms and downloads
 
 Download the latest version from the [Releases page](https://github.com/olalie/tapmap/releases).
 
@@ -289,6 +292,8 @@ Available downloads:
 - macOS (Apple Silicon)
 - macOS (Intel)
 - Docker image (linux/amd64 and linux/arm64), from [Docker Hub](https://hub.docker.com/r/olalie/tapmap)
+
+Windows and macOS releases are digitally signed by TIP Teknologi i Praksis AS. macOS releases are also notarized by Apple.
 
 Tested on:
 
@@ -313,18 +318,17 @@ Command-line options:
 
 ## Windows SmartScreen
 
-Windows may show a SmartScreen warning the first time you run the TapMap installer.
+Although the TapMap installer is digitally signed, Microsoft Defender SmartScreen may still show a warning until sufficient reputation has been established.
 
-This can happen until Windows has built enough reputation for the installer.
-
-To continue:
+If Windows displays a SmartScreen warning when running the installer:
 
 1. Click **More info**.
-2. Click **Run anyway**.
+2. Verify that the publisher is TIP Teknologi i Praksis AS.
+3. Click **Run anyway**.
 
 ---
 
-## Build from source
+## Run from source
 
 Requirements:
 
@@ -338,14 +342,17 @@ Create a virtual environment:
 
     python -m venv .venv
 
-Activate it:
+Activate it on Linux or macOS:
 
-    source .venv/bin/activate   (Linux/macOS)
-    .venv\Scripts\activate      (Windows)
+    source .venv/bin/activate
+
+Activate it on Windows (PowerShell):
+
+    .venv\Scripts\Activate.ps1
 
 Install dependencies:
 
-    pip install -r requirements-tests.txt
+    pip install -r requirements.txt
     pip install -e .
 
 On Linux, also install the system tray dependencies:
@@ -356,16 +363,7 @@ Run:
 
     python -m tapmap
 
-Run tests:
-
-    pytest
-
-Build the application:
-
-    pip install -r requirements-build.txt
-    python tools/build.py
-
-The build pipeline runs the test suite, then builds the application for the current operating system with PyInstaller. Output is created in the `dist` directory.
+For tests, building, packaging, signing, and release workflows, see the [Build Guide](https://olalie.github.io/tapmap/build/).
 
 ---
 

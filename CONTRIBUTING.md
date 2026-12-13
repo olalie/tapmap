@@ -2,6 +2,7 @@
 
 See:
 
+- [Build Guide](https://olalie.github.io/tapmap/build/) for development setup, tests, builds, and packaging
 - [ARCHITECTURE.md](ARCHITECTURE.md)
 - [SECURITY.md](SECURITY.md)
 

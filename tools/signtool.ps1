@@ -1,14 +1,23 @@
-# Sign a single executable using SignPath.
+# Sign and verify a single executable.
 #
 # This script is used:
 #   - directly by build_windows.py to sign TapMap.exe
 #   - by Inno Setup to sign the generated uninstaller and installer
 #
-# Required environment variable:
-#   SIGNPATH_API_TOKEN
+# Signing provider, selected by TAPMAP_SIGNING_PROVIDER:
+#   microsoft (default)
+#       Microsoft Artifact Signing with the authenticated Azure CLI session.
+#       Requires AZURE_SIGNING_ACCOUNT and AZURE_CERTIFICATE_PROFILE.
+#   signpath
+#       SignPath. Requires SIGNPATH_API_TOKEN and SIGNPATH_SIGNING_POLICY.
+#       The test-signing policy is rejected before any signing request.
 #
-# If the SignPath PowerShell module is missing, it is installed
-# automatically for the current user.
+# A failure with the selected provider fails the script; there is no
+# fallback to another provider. Every signed file is verified with
+# verify_signature.ps1.
+#
+# Missing PowerShell modules are installed for the current user.
+# Requires PowerShell 7.
 
 param(
     [Parameter(Mandatory = $true)]
@@ -16,20 +25,89 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
 
-# SignPath project configuration.
-$organizationId = "95d3450c-5444-470c-a16f-9e990aacf813"
-$projectSlug = "tapmap"
-$signingPolicy = "test-signing"
-$apiToken = $env:SIGNPATH_API_TOKEN
+function Get-RequiredVariable {
+    <#
+    .SYNOPSIS
+    Return a non-empty environment variable; throw if it is unset.
+    #>
+    param([string]$Name)
 
-if ([string]::IsNullOrWhiteSpace($apiToken)) {
-    throw "SIGNPATH_API_TOKEN environment variable is not set."
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        throw "$Name environment variable is not set."
+    }
+    return $value
 }
 
-Write-Host "Signing: $File"
+function Invoke-MicrosoftSigning {
+    <#
+    .SYNOPSIS
+    Sign a file in place with Microsoft Artifact Signing.
+    #>
+    param([string]$Path)
 
-try {
+    # Same module version as azure/artifact-signing-action v2.
+    $moduleVersion = "0.1.8"
+    $endpoint = "https://neu.codesigning.azure.net/"
+    $signingAccount = Get-RequiredVariable "AZURE_SIGNING_ACCOUNT"
+    $certificateProfile = Get-RequiredVariable "AZURE_CERTIFICATE_PROFILE"
+
+    if (-not (Get-Module -ListAvailable ArtifactSigning |
+            Where-Object Version -eq $moduleVersion)) {
+        Write-Host "Installing ArtifactSigning PowerShell module $moduleVersion..."
+        Install-Module ArtifactSigning `
+            -RequiredVersion $moduleVersion `
+            -Repository PSGallery `
+            -Scope CurrentUser `
+            -Force
+    }
+
+    Import-Module ArtifactSigning -RequiredVersion $moduleVersion
+
+    # Azure CLI session only: never pick up other credentials on the machine.
+    $parameters = @{
+        Endpoint                            = $endpoint
+        CodeSigningAccountName              = $signingAccount
+        CertificateProfileName              = $certificateProfile
+        Files                               = $Path
+        FileDigest                          = "SHA256"
+        TimestampRfc3161                    = "http://timestamp.acs.microsoft.com"
+        TimestampDigest                     = "SHA256"
+        ExcludeEnvironmentCredential        = $true
+        ExcludeWorkloadIdentityCredential   = $true
+        ExcludeManagedIdentityCredential    = $true
+        ExcludeSharedTokenCacheCredential   = $true
+        ExcludeVisualStudioCredential       = $true
+        ExcludeVisualStudioCodeCredential   = $true
+        ExcludeAzurePowerShellCredential    = $true
+        ExcludeAzureDeveloperCliCredential  = $true
+        ExcludeInteractiveBrowserCredential = $true
+    }
+
+    # Throws on SignTool errors but accepts SignTool warnings, such as a
+    # missing timestamp; verify_signature.ps1 rejects those files.
+    Invoke-ArtifactSigning @parameters
+}
+
+function Invoke-SignPathSigning {
+    <#
+    .SYNOPSIS
+    Sign a file in place with SignPath.
+    #>
+    param([string]$Path)
+
+    $organizationId = "95d3450c-5444-470c-a16f-9e990aacf813"
+    $projectSlug = "tapmap"
+    $signingPolicy = Get-RequiredVariable "SIGNPATH_SIGNING_POLICY"
+
+    # Retired policy; reject before contacting SignPath.
+    if ($signingPolicy -eq "test-signing") {
+        throw "The SignPath test-signing policy is not allowed."
+    }
+
+    $apiToken = Get-RequiredVariable "SIGNPATH_API_TOKEN"
 
     if (-not (Get-Module -ListAvailable SignPath)) {
         Write-Host "Installing SignPath PowerShell module..."
@@ -39,22 +117,41 @@ try {
             -AllowClobber
     }
 
-    Import-Module SignPath -ErrorAction Stop
+    Import-Module SignPath
 
     Submit-SigningRequest `
         -ApiToken $apiToken `
         -OrganizationId $organizationId `
         -ProjectSlug $projectSlug `
         -SigningPolicySlug $signingPolicy `
-        -InputArtifactPath $File `
+        -InputArtifactPath $Path `
         -WaitForCompletion `
-        -OutputArtifactPath $File `
+        -OutputArtifactPath $Path `
         -Force
+}
+
+$provider = $env:TAPMAP_SIGNING_PROVIDER
+if ([string]::IsNullOrWhiteSpace($provider)) {
+    $provider = "microsoft"
+}
+
+try {
+    Write-Host "Signing with ${provider}: $File"
+
+    switch -CaseSensitive ($provider) {
+        "microsoft" { Invoke-MicrosoftSigning -Path $File }
+        "signpath" { Invoke-SignPathSigning -Path $File }
+        default {
+            throw "Unknown TAPMAP_SIGNING_PROVIDER '$provider'. Use 'microsoft' or 'signpath'."
+        }
+    }
+
+    & (Join-Path $PSScriptRoot "verify_signature.ps1") -File $File
 
     Write-Host "Signing completed."
     exit 0
 }
 catch {
-    Write-Error $_
+    $Host.UI.WriteErrorLine("Signing failed: $_")
     exit 1
 }

@@ -31,13 +31,22 @@ def run(
     *,
     capture_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a subprocess command."""
+    """Run a subprocess command.
+
+    Captured output is decoded with the locale encoding; undecodable bytes
+    are backslash-escaped.
+
+    Raises:
+        subprocess.CalledProcessError: If the command exits with a nonzero code.
+    """
     print(">", " ".join(cmd), flush=True)
 
     result = subprocess.run(
         cmd,
         check=False,
         text=True,
+        # Child tools do not share one output encoding.
+        errors="backslashreplace",
         capture_output=capture_output,
     )
 
@@ -62,11 +71,6 @@ def require_tool(name: str) -> None:
     """Raise an error if a required tool is unavailable."""
     if shutil.which(name) is None:
         raise RuntimeError(f"Required tool '{name}' is not installed.")
-
-
-def powershell() -> str:
-    """Return the preferred PowerShell executable."""
-    return shutil.which("pwsh") or shutil.which("powershell") or "powershell"
 
 
 # File helpers
