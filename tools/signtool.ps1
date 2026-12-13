@@ -10,12 +10,11 @@
 #       Requires AZURE_SIGNING_ACCOUNT and AZURE_CERTIFICATE_PROFILE.
 #   signpath
 #       SignPath. Requires SIGNPATH_API_TOKEN and SIGNPATH_SIGNING_POLICY.
-#       The test-signing policy is rejected in GitHub Actions; local
-#       packages with it also require SIGNPATH_TEST_CERTIFICATE_THUMBPRINT.
+#       The test-signing policy is rejected before any signing request.
 #
 # A failure with the selected provider fails the script; there is no
 # fallback to another provider. Every signed file is verified with
-# verify_signature.ps1, which selects the verification policy.
+# verify_signature.ps1.
 #
 # Missing PowerShell modules are installed for the current user.
 # Requires PowerShell 7.
@@ -102,15 +101,13 @@ function Invoke-SignPathSigning {
     $organizationId = "95d3450c-5444-470c-a16f-9e990aacf813"
     $projectSlug = "tapmap"
     $signingPolicy = Get-RequiredVariable "SIGNPATH_SIGNING_POLICY"
-    $apiToken = Get-RequiredVariable "SIGNPATH_API_TOKEN"
 
-    # Test signatures are accepted only for local packages.
-    if ($signingPolicy -ceq "test-signing") {
-        if ($env:GITHUB_ACTIONS -eq "true") {
-            throw "The SignPath test-signing policy is not allowed in GitHub Actions."
-        }
-        [void](Get-RequiredVariable "SIGNPATH_TEST_CERTIFICATE_THUMBPRINT")
+    # Retired policy; reject before contacting SignPath.
+    if ($signingPolicy -eq "test-signing") {
+        throw "The SignPath test-signing policy is not allowed."
     }
+
+    $apiToken = Get-RequiredVariable "SIGNPATH_API_TOKEN"
 
     if (-not (Get-Module -ListAvailable SignPath)) {
         Write-Host "Installing SignPath PowerShell module..."

@@ -245,7 +245,7 @@ The signing provider is selected with `TAPMAP_SIGNING_PROVIDER`:
 | | Microsoft Artifact Signing | SignPath |
 |---|----------------------------|----------|
 | `TAPMAP_SIGNING_PROVIDER` | `microsoft` (default) | `signpath` |
-| Status | Default provider; implemented, but not yet verified through a complete package run | Alternative provider |
+| Status | Default provider; implemented, but not yet verified through a complete package run | Alternative provider for production signing; production policy not yet configured |
 | Prerequisites | Azure CLI (`az`) | None |
 | Authentication | Azure CLI session (`az login`). Other Azure credential sources are ignored. | `SIGNPATH_API_TOKEN` |
 | Other environment variables | `AZURE_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE` | `SIGNPATH_SIGNING_POLICY` |
@@ -279,43 +279,33 @@ Replace the placeholders with the values for TapMap's signing configuration:
 | `<certificate-profile>` | Name of the certificate profile in that account |
 | `<api-token>` | SignPath API token |
 | `<signing-policy>` | Slug of the SignPath signing policy |
-| `<test-certificate-thumbprint>` | SHA-1 thumbprint of the SignPath test certificate, as hexadecimal digits without spaces |
+
+SignPath's `test-signing` policy is retired and is rejected before any signing request, locally and in GitHub Actions.
 
 ### Signature verification
 
-`tools/verify_signature.ps1` applies one of two policies. Packaging fails unless every requirement of the applicable policy is met.
+`tools/verify_signature.ps1` applies the same policy to every signed file, regardless of provider. It uses the result of Windows' `Get-AuthenticodeSignature` and fails unless all of the following hold:
 
-| | Public policy | Local SignPath test policy |
-|---|---------------|----------------------------|
-| Applies to | All packages except local SignPath test packages; always in GitHub Actions | `TAPMAP_SIGNING_PROVIDER` `signpath` with `SIGNPATH_SIGNING_POLICY` `test-signing`, outside GitHub Actions |
-| Signature | Valid and publicly trusted, as reported by Windows | Valid, checked without public trust |
-| Image digest | SHA-256 | SHA-256, matching the digest Windows calculates for the file |
-| Signer | TIP TEKNOLOGI I PRAKSIS AS | Certificate with the thumbprint in `SIGNPATH_TEST_CERTIFICATE_THUMBPRINT` |
-| Timestamp | RFC 3161 SHA-256, validated by Windows and belonging to the signature | Not checked |
-| Use | Distribution | Local testing only |
+| Requirement | Evidence |
+|-------------|----------|
+| Valid signature | Status `Valid`: Windows accepts the integrity and trust of the Authenticode signature under its own policy |
+| Embedded signature | Authenticode signature in the file, not a catalog signature |
+| Signer | TIP TEKNOLOGI I PRAKSIS AS |
+| Timestamp | Windows reports a timestamp certificate for the verified signature |
 
-### Local SignPath test packages
+Signing configuration and verification are separate. For Microsoft Artifact Signing, `tools/signtool.ps1` configures a SHA-256 file digest and an RFC 3161 timestamp with a SHA-256 digest. Verification deliberately does not enforce digest algorithms or timestamp format. A SignPath production policy, including its digest and timestamp settings, manual approval, and origin verification, must be reviewed separately.
 
-Local test packages use SignPath's `test-signing` policy. `SIGNPATH_TEST_CERTIFICATE_THUMBPRINT` must be set before the signing request is submitted:
-
-```powershell
-$env:TAPMAP_SIGNING_PROVIDER = "signpath"
-$env:SIGNPATH_API_TOKEN = "<api-token>"
-$env:SIGNPATH_SIGNING_POLICY = "test-signing"
-$env:SIGNPATH_TEST_CERTIFICATE_THUMBPRINT = "<test-certificate-thumbprint>"
-python tools/build.py --package
-```
+A complete package run with Microsoft Artifact Signing has not yet been verified.
 
 ### Signing in GitHub Actions
 
-GitHub packages follow stricter rules than local packages:
+GitHub packages follow additional rules:
 
 - Windows pull request builds are unsigned and run without Windows signing credentials.
 - Only the Windows Pipeline with `package` enabled signs, either started manually or called by the Release workflow. Without `package`, the Windows Pipeline only builds and does not use the `windows-signing` environment.
 - The build job builds and tests without signing access and passes the unsigned application to the package job.
 - The package job runs on a separate runner in the `windows-signing` environment. It installs no project dependencies and runs `python tools/build.py --package-only`.
 - The `WINDOWS_SIGNING_PROVIDER` variable selects the provider (default `microsoft`). Microsoft Artifact Signing signs in through OpenID Connect with the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` variables, and uses the `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE` variables. SignPath uses the `SIGNPATH_SIGNING_POLICY` variable and the `SIGNPATH_API_TOKEN` secret.
-- The `test-signing` policy is rejected before any signing request, and every signed file is checked with the public policy.
 - A separate job without signing access verifies the installer, installs it, and verifies the installed `tapmap.exe` and uninstaller.
 
 ## GitHub workflows
