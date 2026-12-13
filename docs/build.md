@@ -245,12 +245,19 @@ The signing provider is selected with `TAPMAP_SIGNING_PROVIDER`:
 | | Microsoft Artifact Signing | SignPath |
 |---|----------------------------|----------|
 | `TAPMAP_SIGNING_PROVIDER` | `microsoft` (default) | `signpath` |
-| Status | Default provider; implemented, but not yet verified through a complete package run | Alternative provider for production signing; production policy not yet configured |
-| Prerequisites | Azure CLI (`az`) | None |
+| Status | Default provider; see [Signature verification](#signature-verification) for the verification status | Alternative provider for production signing; production policy not yet configured |
+| Prerequisites | Azure CLI (`az`), .NET SDK | None |
 | Authentication | Azure CLI session (`az login`). Other Azure credential sources are ignored. | `SIGNPATH_API_TOKEN` |
 | Other environment variables | `AZURE_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE` | `SIGNPATH_SIGNING_POLICY` |
 | Access | An Azure identity permitted to sign with the certificate profile in TapMap's Artifact Signing account | An API token permitted to submit signing requests to TapMap's SignPath project with the selected policy |
 | PowerShell module | `ArtifactSigning` | `SignPath` |
+
+Local signing with Microsoft Artifact Signing fails without the .NET SDK. .NET SDK 10 is the version verified locally; earlier versions have not been tested. Install it and list the installed SDKs:
+
+```powershell
+winget install Microsoft.DotNet.SDK.10
+dotnet --list-sdks
+```
 
 Sign with Microsoft Artifact Signing:
 
@@ -295,7 +302,7 @@ SignPath's `test-signing` policy is retired and is rejected before any signing r
 
 Signing configuration and verification are separate. For Microsoft Artifact Signing, `tools/signtool.ps1` configures a SHA-256 file digest and an RFC 3161 timestamp with a SHA-256 digest. Verification deliberately does not enforce digest algorithms or timestamp format. A SignPath production policy, including its digest and timestamp settings, manual approval, and origin verification, must be reviewed separately.
 
-A complete package run with Microsoft Artifact Signing has not yet been verified.
+A complete local package run with Microsoft Artifact Signing has been verified. `tapmap.exe`, the installer, and the uninstaller (`unins000.exe`) had valid Authenticode signatures with the expected publisher and timestamps. The installer installed TapMap, TapMap started, and TapMap's own signature verification worked. Signing in GitHub Actions has not been tested.
 
 ### Signing in GitHub Actions
 
@@ -307,6 +314,7 @@ GitHub packages follow additional rules:
 - The package job runs on a separate runner in the `windows-signing` environment. It installs no project dependencies and runs `python tools/build.py --package-only`.
 - The `WINDOWS_SIGNING_PROVIDER` variable selects the provider (default `microsoft`). Microsoft Artifact Signing signs in through OpenID Connect with the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` variables, and uses the `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE` variables. SignPath uses the `SIGNPATH_SIGNING_POLICY` variable and the `SIGNPATH_API_TOKEN` secret.
 - A separate job without signing access verifies the installer, installs it, and verifies the installed `tapmap.exe` and uninstaller.
+- The package job runs on `windows-latest` and does not install the .NET SDK. The `windows-latest` software inventory in [actions/runner-images](https://github.com/actions/runner-images) lists .NET SDK 10.
 
 ## GitHub workflows
 

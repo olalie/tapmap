@@ -31,13 +31,22 @@ def run(
     *,
     capture_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a subprocess command."""
+    """Run a subprocess command.
+
+    Captured output is decoded with the locale encoding; undecodable bytes
+    are backslash-escaped.
+
+    Raises:
+        subprocess.CalledProcessError: If the command exits with a nonzero code.
+    """
     print(">", " ".join(cmd), flush=True)
 
     result = subprocess.run(
         cmd,
         check=False,
         text=True,
+        # Child tools do not share one output encoding.
+        errors="backslashreplace",
         capture_output=capture_output,
     )
 
