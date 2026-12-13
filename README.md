@@ -203,6 +203,7 @@ Additional documentation:
 - [Desktop Notifications](https://olalie.github.io/tapmap/desktop-notifications/)
 - [MQTT](https://olalie.github.io/tapmap/mqtt/)
 - [Docker](https://olalie.github.io/tapmap/docker/)
+- [Build Guide](https://olalie.github.io/tapmap/build/)
 - [Backend Testing](https://olalie.github.io/tapmap/backend-testing/)
 - [Privacy Policy](https://olalie.github.io/tapmap/privacy/)
 
@@ -278,7 +279,7 @@ For details, see [PRIVACY.md](PRIVACY.md).
 
 ---
 
-## Platforms and builds
+## Platforms and downloads
 
 Download the latest version from the [Releases page](https://github.com/olalie/tapmap/releases).
 
@@ -324,7 +325,7 @@ To continue:
 
 ---
 
-## Build from source
+## Run from source
 
 Requirements:
 
@@ -338,14 +339,17 @@ Create a virtual environment:
 
     python -m venv .venv
 
-Activate it:
+Activate it on Linux or macOS:
 
-    source .venv/bin/activate   (Linux/macOS)
-    .venv\Scripts\activate      (Windows)
+    source .venv/bin/activate
+
+Activate it on Windows (PowerShell):
+
+    .venv\Scripts\Activate.ps1
 
 Install dependencies:
 
-    pip install -r requirements-tests.txt
+    pip install -r requirements.txt
     pip install -e .
 
 On Linux, also install the system tray dependencies:
@@ -356,16 +360,7 @@ Run:
 
     python -m tapmap
 
-Run tests:
-
-    pytest
-
-Build the application:
-
-    pip install -r requirements-build.txt
-    python tools/build.py
-
-The build pipeline runs the test suite, then builds the application for the current operating system with PyInstaller. Output is created in the `dist` directory.
+For tests, building, packaging, signing, and release workflows, see the [Build Guide](https://olalie.github.io/tapmap/build/).
 
 ---
 

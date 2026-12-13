@@ -267,23 +267,7 @@ docker compose up -d
 
 ## Building a Docker image from source
 
-For advanced users, a Docker image can be built directly from the repository.
-
-Build and start TapMap using the provided Docker Compose configuration:
-
-```bash
-docker compose -f compose-linux.yml up --build
-```
-
-The Compose configuration stores data in `docker-data` in the repository directory.
-
-Alternatively, build the image:
-
-```bash
-docker build -t tapmap .
-```
-
-and use `tapmap` instead of `olalie/tapmap:latest` in the `docker run` examples.
+See the [Build Guide](build.md#docker) for instructions on building and running TapMap from source in Docker.
 
 ## GeoIP databases
 

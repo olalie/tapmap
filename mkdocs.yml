@@ -53,6 +53,7 @@ nav:
 
   - Developer Guide:
       - Contributing: contributing.md
+      - Build Guide: build.md
       - Architecture: architecture.md
       - Backend Testing: backend-testing.md
       - AppInfo Performance: appinfo-performance.md
