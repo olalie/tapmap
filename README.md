@@ -41,8 +41,6 @@ Alternatively, download and run the Windows installer from the [Releases page](h
 
 Before upgrading, quit TapMap using the system tray icon.
 
-Windows may still show a SmartScreen warning. See [Windows SmartScreen](#windows-smartscreen).
-
 **macOS**
 
 Install with Homebrew:
@@ -318,12 +316,12 @@ Command-line options:
 
 ## Windows SmartScreen
 
-Although the TapMap installer is digitally signed, Microsoft Defender SmartScreen may still show a warning until sufficient reputation has been established.
+The Windows installer is digitally signed. Microsoft Defender SmartScreen may still show a warning in some cases, for example for a newly published release.
 
 If Windows displays a SmartScreen warning when running the installer:
 
 1. Click **More info**.
-2. Verify that the publisher is TIP Teknologi i Praksis AS.
+2. Verify that the publisher is TIP TEKNOLOGI I PRAKSIS AS.
 3. Click **Run anyway**.
 
 ---
