@@ -222,10 +222,12 @@ class ModalTextBuilder:
         pid = safe_int(row.get("pid"))
 
         scope_order = {
-            "PUBLIC": 0,
-            "LAN": 1,
-            "LOCAL": 2,
-        }.get(bind_scope, 3)
+            "ALL": 0,
+            "PUBLIC": 1,
+            "LAN": 2,
+            "LOCAL": 3,
+            "UNKNOWN": 4,
+        }.get(bind_scope, 5)
 
         proto_order = 0 if proto == "TCP" else 1
 
@@ -323,13 +325,13 @@ class ModalTextBuilder:
             )
 
         columns = [
-            ColumnSpec("Bind scope", "8.0%"),
-            ColumnSpec("Proto", "8.0%"),
-            ColumnSpec("Port", "8.0%"),
-            ColumnSpec("Local IP", "24.0%"),
-            ColumnSpec("Port service", "20.0%"),
-            ColumnSpec("PID", "8.0%"),
-            ColumnSpec("Process", "24.0%"),
+            ColumnSpec("Bind scope", "13%"),
+            ColumnSpec("Proto", "8%"),
+            ColumnSpec("Port", "7%"),
+            ColumnSpec("Local IP", "24%"),
+            ColumnSpec("Port service", "16%"),
+            ColumnSpec("PID", "8%"),
+            ColumnSpec("Process", "24%"),
         ]
 
         table = build_table(

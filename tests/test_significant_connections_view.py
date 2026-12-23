@@ -107,6 +107,22 @@ def test_table_headers_match_the_required_columns() -> None:
     ]
 
 
+def test_table_headers_have_full_text_tooltips_except_empty_heading() -> None:
+    """Each named header carries its full text as a tooltip; the unlabeled header has none."""
+    table = _table([_event()])
+    thead = next(c for c in table.children if isinstance(c, html.Thead))
+    titles = [getattr(th, "title", None) for th in thead.children.children]
+
+    assert titles == [
+        "Timestamp",
+        "Reason",
+        "Location",
+        "Network operator",
+        "Application",
+        None,
+    ]
+
+
 def test_one_row_per_persisted_event() -> None:
     """Each persisted event produces exactly one row."""
     table = _table([_event(ip="1.1.1.1"), _event(ip="2.2.2.2"), _event(ip="3.3.3.3")])

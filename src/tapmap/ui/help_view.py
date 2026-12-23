@@ -520,7 +520,8 @@ def render_help() -> list[Any]:
             "Otherwise, it shows one row per application with its number of services."
         ),
         html.P(
-            "In narrow windows, some fields may be truncated. Hover a cell to see the full value."
+            "In narrow windows, some column headings and fields may be truncated. "
+            "Hover over a column heading or cell to see its full text."
         ),
         html.H2("Established LAN/LOCAL services"),
         html.P(
@@ -544,10 +545,59 @@ def render_help() -> list[Any]:
             "UDP bound means a local process can receive datagrams on that port."
         ),
         html.P("This is a local view only. Services on the other side are not shown."),
-        html.P(
-            "Scope in this window describes how the local process is bound: "
-            "loopback only, LAN only, or all interfaces."
+        html.P("Bind scope describes the local address a socket is bound to."),
+        html.Table(
+            className="mx-table mx-kv",
+            children=[
+                html.Tbody(
+                    [
+                        html.Tr(
+                            [
+                                html.Td("ALL"),
+                                html.Td(
+                                    "All local addresses for the address family (0.0.0.0 for "
+                                    "IPv4, :: for IPv6). No single local IP address applies."
+                                ),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("PUBLIC"),
+                                html.Td("A specific public IP address on this computer."),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("LAN"),
+                                html.Td("A specific private or link-local IP address."),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("LOCAL"),
+                                html.Td("A loopback address, accessible only from this computer."),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("UNKNOWN"),
+                                html.Td("The local address is missing or cannot be identified."),
+                            ]
+                        ),
+                    ]
+                ),
+            ],
         ),
+        html.P(
+            "Bind scope does not determine whether a service can be reached from another "
+            "device or from the internet. Firewall rules, routing, and network configuration "
+            "affect reachability. TapMap does not test reachability or inspect firewall rules."
+        ),
+        html.P(
+            "Depending on the system and socket configuration, an IPv6 socket bound to :: "
+            "may also accept IPv4 traffic."
+        ),
+        html.P("Hover over a truncated column heading or cell to see its full text."),
         html.P("System processes are hidden by default. Use the toggle to include them."),
         html.H2("Status line"),
         html.P("Short status messages may appear after commands such as Clear cache."),

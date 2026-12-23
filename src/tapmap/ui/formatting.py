@@ -7,6 +7,7 @@ values in the TapMap interface.
 from __future__ import annotations
 
 import html
+import ipaddress
 import re
 from typing import Any
 
@@ -58,11 +59,13 @@ def strip_port(addr: str) -> str:
 
 
 def pretty_bind_ip(ip: str) -> str:
-    """Map wildcard bind addresses to readable labels."""
-    if ip == "0.0.0.0":
-        return "ALL (IPv4)"
-    if ip == "::":
-        return "ALL (IPv6)"
+    """Return "ALL (IPv4)" or "ALL (IPv6)" for unspecified addresses, otherwise ip unchanged."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.is_unspecified:
+        return f"ALL (IPv{addr.version})"
     return ip
 
 
