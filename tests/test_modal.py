@@ -429,6 +429,31 @@ def test_decide_modal_route_returns_noop_when_no_rule_matches() -> None:
     assert result == ModalRoute(action="noop")
 
 
+def _route(trigger: str, trigger_value: int | None) -> ModalRoute:
+    """Return the modal route for a click trigger while the modal is closed."""
+    return decide_modal_route(
+        trigger=trigger,
+        trigger_value=trigger_value,
+        selected_country=None,
+        is_open=False,
+        current_screen=None,
+        action=None,
+        show_system=False,
+        menu_screens={"menu_geodb_management"},
+        open_ports_prefs=None,
+        click_data=None,
+        now_iso="2026-03-10T10:00:00",
+    )
+
+
+def test_decide_modal_route_opens_geodb_management_from_the_age_warning() -> None:
+    """A warning click opens GeoIP Database Management exactly as the Tools menu entry does."""
+    result = _route("btn_geodb_age_warning", 1)
+
+    assert result == _route("menu_geodb_management", 1)
+    assert result.modal_state["screen"] == "menu_geodb_management"
+
+
 def _insights_entry(category: str, value: str) -> dict[str, str]:
     """Return an Insights entry row ID."""
     return {"type": "insights-entry", "category": category, "value": value}

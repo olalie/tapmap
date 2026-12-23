@@ -10,6 +10,8 @@ from typing import Any
 
 from dash import dcc, html
 
+from tapmap.state.geodb_age import GEODB_AGE_WARNING
+
 
 def render_layout(
     *,
@@ -217,16 +219,25 @@ def render_layout(
                 className="insights-panel",
                 children=[],
             ),
+            # Stable children: the status callback updates their properties, so the
+            # warning button is never re-inserted as a new callback input.
             html.Div(
                 id="status_bar",
                 className="status-bar",
-                children=(
-                    "STATUS: WAIT | "
-                    "LIVE: TCP 0 EST 0 LST 0 UDP R 0 B 0 | "
-                    "CACHE: SOCK 0 SERV 0 MAP 0 UNM 0 LOC 0 | "
-                    "UPDATED: --:--:-- | "
-                    "MYLOC: --"
-                ),
+                children=[
+                    html.Span(
+                        "STATUS: WAIT | "
+                        "LIVE: TCP 0 EST 0 LST 0 UDP R 0 B 0 | "
+                        "CACHE: SOCK 0 SERV 0 MAP 0 UNM 0 LOC 0 | "
+                        "UPDATED: --:--:-- | "
+                        "MYLOC: --",
+                        id="status_text",
+                    ),
+                    html.Span(
+                        [_geodb_age_warning_button(), html.Span(id="status_geo_attribution")],
+                        className="status-bar__geo",
+                    ),
+                ],
             ),
         ],
     )
@@ -238,17 +249,28 @@ _GEO_ATTRIBUTION = {
 }
 
 
-def render_geo_attribution(provider: str) -> html.Span:
-    """Render attribution for the active GeoIP provider."""
+def render_geo_attribution(provider: str) -> str | list[Any]:
+    """Return the status bar attribution content for the active GeoIP provider."""
     if provider not in _GEO_ATTRIBUTION:
-        return html.Span("No GeoIP database \u2013 press G", className="status-bar__geo")
+        return "No GeoIP database \u2013 press G"
     name, url = _GEO_ATTRIBUTION[provider]
-    return html.Span(
-        [
-            "IP Geolocation by ",
-            html.A(name, href=url, target="_blank", rel="noopener noreferrer"),
-        ],
-        className="status-bar__geo",
+    return [
+        "IP Geolocation by ",
+        html.A(name, href=url, target="_blank", rel="noopener noreferrer"),
+    ]
+
+
+def _geodb_age_warning_button() -> html.Button:
+    """Render the hidden status bar button that opens GeoIP Database Management."""
+    return html.Button(
+        "\u26a0",
+        id="btn_geodb_age_warning",
+        n_clicks=0,
+        hidden=True,
+        title=GEODB_AGE_WARNING,
+        className="status-bar__warning",
+        type="button",
+        **{"aria-label": f"{GEODB_AGE_WARNING} Open GeoIP Database Management."},
     )
 
 

@@ -102,7 +102,14 @@ def _decide_internal_navigation(
     trigger: Any,
     now_iso: str,
 ) -> dict[str, Any] | None:
-    """Return modal_state for internal modal navigation."""
+    """Return modal_state for navigation buttons in the modal and the status bar."""
+    if trigger == "btn_geodb_age_warning":
+        return {
+            "screen": "menu_geodb_management",
+            "t": now_iso,
+            "payload": {},
+        }
+
     if trigger == "btn_view_log":
         return {
             "screen": "menu_insights_log",

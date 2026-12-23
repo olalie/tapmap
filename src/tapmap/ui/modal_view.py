@@ -13,6 +13,8 @@ from typing import Any
 
 from dash import dcc, html
 
+from tapmap.state.geodb_age import GEODB_AGE_WARNING
+
 from .about_view import render_about
 from .formatting import (
     port_from_local,
@@ -634,7 +636,11 @@ class ModalTextBuilder:
         running_action: str | None = None,
         modal_opened_at: str | None = None,
     ) -> list[Any]:
-            """Render the GeoDB management modal."""
+            """Render the GeoDB management modal.
+
+            With an active provider, include the database age warning below the heading.
+            The stylesheet shows it only while the status bar shows the age warning button.
+            """
             provider = runtime_provider
             no_provider = provider == "none"
             # After a failed reload or manual file changes.
@@ -873,8 +879,11 @@ class ModalTextBuilder:
                     ],
                 )
 
+            age_warning = html.P(GEODB_AGE_WARNING, className="mx-geodb-age-warning")
+
             return [
                 self._h1("GeoIP Database Management"),
+                age_warning,
                 html.Div(className="mx-geodb-choices", children=[active_card, switch_card]),
                 status_line,
                 html.Div(

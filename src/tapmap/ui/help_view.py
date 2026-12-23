@@ -696,6 +696,13 @@ def render_help() -> list[Any]:
             "Keep the databases up to date. Use the Update databases button regularly, "
             "for example once a month."
         ),
+        html.P(
+            "When a database in use is more than 30 days old, a yellow warning icon appears "
+            "before the GeoIP attribution in the status line, and GeoIP Database Management "
+            "shows the same warning. Click the icon to open GeoIP Database Management. The "
+            "age is read from the local databases; TapMap does not check for available "
+            "updates until you click Update databases."
+        ),
         html.H2("Network and location notes"),
         html.P(
             "Locations are based on IP geolocation data and are approximate. TapMap does not "

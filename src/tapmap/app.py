@@ -68,6 +68,7 @@ from tapmap.significant_connections_persistence import (
 )
 from tapmap.state.connection_analyzer import ConnectionAnalyzer
 from tapmap.state.connection_state import ConnectionState
+from tapmap.state.geodb_age import is_geodb_outdated
 from tapmap.state.insights import entry_history
 from tapmap.state.insights_log import write_insights_log
 from tapmap.state.insights_state import CURRENT_SCHEMA_VERSION, InsightsState
@@ -495,6 +496,10 @@ class TapMap:
             self.logger.exception("Unable to open GeoIP databases")
             return False
         return True
+
+    def _is_geodb_outdated(self) -> bool:
+        """Return True when a database of the open GeoIP pair is more than 30 days old."""
+        return is_geodb_outdated(self.model.geoinfo.oldest_build_epoch, time.time())
 
     def _activate_geodb_pair(self, pair: GeoDbPair) -> None:
         """Activate pair in the GeoIP readers; raise and keep the current readers on failure."""
@@ -1834,6 +1839,7 @@ class TapMap:
                 },
                 "n_clicks",
             ),
+            Input("btn_geodb_age_warning", "n_clicks"),
             Input("key_action", "data"),
             Input("geodb_state", "data"),
             State("modal_state", "data"),
@@ -1859,6 +1865,7 @@ class TapMap:
             _sc_row_clicks: list[int],
             _sc_back_clicks: int | None,
             _insights_entry_clicks: list[int],
+            _geodb_age_warning_clicks: int | None,
             key_action: Any,
             geodb_state_data: Any,
             modal_state_data: Any,
@@ -2026,7 +2033,9 @@ class TapMap:
 
     def _register_status_callbacks(self) -> None:
         @self.app.callback(
-            Output("status_bar", "children"),
+            Output("status_text", "children"),
+            Output("btn_geodb_age_warning", "hidden"),
+            Output("status_geo_attribution", "children"),
             Input("model_snapshot", "data"),
             Input("status_cache", "data"),
             Input("status_flash", "data"),
@@ -2035,8 +2044,8 @@ class TapMap:
             snapshot: Any,
             status_cache_data: StatusCounts,
             status_flash: Any,
-        ) -> list[Any]:
-            """Render the status text, or a flash message, and the GeoIP attribution."""
+        ) -> tuple[str, bool, Any]:
+            """Return the status text or flash, the warning hidden state, and the attribution."""
             text = render_status_text(
                 snapshot=snapshot,
                 status_cache_data=status_cache_data,
@@ -2044,7 +2053,11 @@ class TapMap:
                 myloc_label=self._myloc_label(),
                 to_int=self._to_int,
             )
-            return [html.Span(text), render_geo_attribution(self.model.geoinfo.provider)]
+            return (
+                text,
+                not self._is_geodb_outdated(),
+                render_geo_attribution(self.model.geoinfo.provider),
+            )
 
     def _register_insights_callbacks(self) -> None:
         @self.app.callback(
