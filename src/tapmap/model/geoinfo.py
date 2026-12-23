@@ -14,6 +14,7 @@ import maxminddb
 
 class GeoResult(TypedDict):
     """Define a normalized lookup result for the application."""
+
     lat: float | None
     lon: float | None
     city: str | None

@@ -126,15 +126,11 @@ def _load() -> None:
 
 
 def _get_signer_name(cert_ptr: int) -> str | None:
-    size = _crypt32.CertGetNameStringW(
-        cert_ptr, _CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, None, 0
-    )
+    size = _crypt32.CertGetNameStringW(cert_ptr, _CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, None, 0)
     if size <= 1:
         return None
     buf = ctypes.create_unicode_buffer(size)
-    _crypt32.CertGetNameStringW(
-        cert_ptr, _CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, buf, size
-    )
+    _crypt32.CertGetNameStringW(cert_ptr, _CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, buf, size)
     return buf.value or None
 
 
@@ -145,9 +141,7 @@ def check_trust_override(path: str) -> tuple[bool, str | None]:
     """
     _load()
 
-    file_info = _WINTRUST_FILE_INFO(
-        cbStruct=ctypes.sizeof(_WINTRUST_FILE_INFO), pcwszFilePath=path
-    )
+    file_info = _WINTRUST_FILE_INFO(cbStruct=ctypes.sizeof(_WINTRUST_FILE_INFO), pcwszFilePath=path)
 
     data = _WINTRUST_DATA()
     data.cbStruct = ctypes.sizeof(_WINTRUST_DATA)
@@ -166,17 +160,11 @@ def check_trust_override(path: str) -> tuple[bool, str | None]:
     if is_trusted and data.hWVTStateData:
         prov_data = _wintrust.WTHelperProvDataFromStateData(data.hWVTStateData)
         signer = (
-            _wintrust.WTHelperGetProvSignerFromChain(prov_data, 0, False, 0)
-            if prov_data
-            else None
+            _wintrust.WTHelperGetProvSignerFromChain(prov_data, 0, False, 0) if prov_data else None
         )
-        cert_ptr = (
-            _wintrust.WTHelperGetProvCertFromChain(signer, 0) if signer else None
-        )
+        cert_ptr = _wintrust.WTHelperGetProvCertFromChain(signer, 0) if signer else None
         if cert_ptr:
-            prov_cert = ctypes.cast(
-                cert_ptr, ctypes.POINTER(_CRYPT_PROVIDER_CERT)
-            ).contents
+            prov_cert = ctypes.cast(cert_ptr, ctypes.POINTER(_CRYPT_PROVIDER_CERT)).contents
             if prov_cert.pCert:
                 publisher = _get_signer_name(prov_cert.pCert)
 

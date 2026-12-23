@@ -233,9 +233,7 @@ def test_tapmap_has_mqtt_channel_with_valid_mqtt_json(
 ) -> None:
     save_mqtt_config(
         mqtt_config_path(tmp_path),
-        MqttConfig(
-            host="192.0.2.1", port=1883, topic="tapmap/significant_connections", tls=False
-        ),
+        MqttConfig(host="192.0.2.1", port=1883, topic="tapmap/significant_connections", tls=False),
     )
     app = TapMap(_runtime_ctx(tmp_path))
     try:
@@ -548,9 +546,7 @@ def test_notifications_button_present_in_layout(tmp_path: Path) -> None:
         app.close()
 
 
-def test_desktop_notification_channel_enabled_matches_settings(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_desktop_notification_channel_enabled_matches_settings(tmp_path: Path, monkeypatch) -> None:
     """Apply the persisted notification setting to the desktop channel."""
     from tapmap.settings_persistence import Settings, save_settings
 
@@ -696,16 +692,12 @@ def test_autostart_click_routes_to_disable_when_currently_on(tmp_path: Path, mon
 def test_autostart_disabled_returns_true_only_for_click_action_none() -> None:
     """Disable the control only when the click action is NONE."""
     assert TapMap._autostart_disabled(AutostartDecision(DisplayState.ON, ClickAction.NONE)) is True
+    assert TapMap._autostart_disabled(AutostartDecision(DisplayState.OFF, ClickAction.NONE)) is True
     assert (
-        TapMap._autostart_disabled(AutostartDecision(DisplayState.OFF, ClickAction.NONE)) is True
+        TapMap._autostart_disabled(AutostartDecision(DisplayState.ON, ClickAction.DISABLE)) is False
     )
     assert (
-        TapMap._autostart_disabled(AutostartDecision(DisplayState.ON, ClickAction.DISABLE))
-        is False
-    )
-    assert (
-        TapMap._autostart_disabled(AutostartDecision(DisplayState.OFF, ClickAction.CREATE))
-        is False
+        TapMap._autostart_disabled(AutostartDecision(DisplayState.OFF, ClickAction.CREATE)) is False
     )
 
 
@@ -738,9 +730,7 @@ def test_autostart_click_never_writes_when_click_action_is_none(
         app.close()
 
 
-def test_autostart_click_does_not_raise_on_write_time_conflict(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_autostart_click_does_not_raise_on_write_time_conflict(tmp_path: Path, monkeypatch) -> None:
     """Handle a task ownership conflict without raising."""
     monkeypatch.setattr(app_module.platform, "system", lambda: "Windows")
 
@@ -775,9 +765,7 @@ def test_autostart_click_logs_warning_on_write_error(tmp_path: Path, monkeypatch
             windows_autostart, "disable", lambda **_kwargs: (WriteOutcome.ERROR, "access denied")
         )
         warnings: list[str] = []
-        monkeypatch.setattr(
-            app.logger, "warning", lambda msg, *args: warnings.append(msg % args)
-        )
+        monkeypatch.setattr(app.logger, "warning", lambda msg, *args: warnings.append(msg % args))
 
         assert app._handle_autostart_click() is None
         assert warnings == ["Autostart write failed: access denied"]
@@ -799,15 +787,11 @@ def test_autostart_button_present_on_macos_desktop(tmp_path: Path, monkeypatch) 
         app.close()
 
 
-def test_startup_setup_dispatches_to_macos_backend_on_darwin(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_startup_setup_dispatches_to_macos_backend_on_darwin(tmp_path: Path, monkeypatch) -> None:
     """Route initial autostart setup to the macOS backend on Darwin."""
     monkeypatch.setattr(app_module.platform, "system", lambda: "Darwin")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        macos_autostart, "run_startup_setup", lambda **kwargs: calls.append(kwargs)
-    )
+    monkeypatch.setattr(macos_autostart, "run_startup_setup", lambda **kwargs: calls.append(kwargs))
 
     app = TapMap(_runtime_ctx(tmp_path))
     try:
@@ -930,9 +914,7 @@ def test_macos_autostart_click_opens_settings_when_requires_approval(
             lambda **_kwargs: AutostartDecision(DisplayState.OFF, ClickAction.OPEN_SETTINGS),
         )
         calls: list[str] = []
-        monkeypatch.setattr(
-            macos_autostart, "open_settings", lambda: calls.append("open_settings")
-        )
+        monkeypatch.setattr(macos_autostart, "open_settings", lambda: calls.append("open_settings"))
 
         assert app._handle_autostart_click() is None
         assert calls == ["open_settings"]
@@ -1152,15 +1134,11 @@ def test_autostart_button_present_on_linux_desktop(tmp_path: Path, monkeypatch) 
         app.close()
 
 
-def test_startup_setup_dispatches_to_linux_backend_on_linux(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_startup_setup_dispatches_to_linux_backend_on_linux(tmp_path: Path, monkeypatch) -> None:
     """Route autostart setup to the Linux backend."""
     monkeypatch.setattr(app_module.platform, "system", lambda: "Linux")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        linux_autostart, "run_startup_setup", lambda **kwargs: calls.append(kwargs)
-    )
+    monkeypatch.setattr(linux_autostart, "run_startup_setup", lambda **kwargs: calls.append(kwargs))
 
     app = TapMap(_runtime_ctx(tmp_path))
     try:
@@ -1311,9 +1289,7 @@ def test_linux_autostart_click_logs_warning_on_write_error(tmp_path: Path, monke
             linux_autostart, "disable", lambda: (WriteOutcome.ERROR, "permission denied")
         )
         warnings: list[str] = []
-        monkeypatch.setattr(
-            app.logger, "warning", lambda msg, *args: warnings.append(msg % args)
-        )
+        monkeypatch.setattr(app.logger, "warning", lambda msg, *args: warnings.append(msg % args))
 
         assert app._handle_autostart_click() is None
         assert warnings == ["Autostart write failed: permission denied"]
@@ -1344,9 +1320,7 @@ def test_current_autostart_decision_is_unavailable_on_an_unsupported_platform(
         app.close()
 
 
-def test_autostart_click_is_a_noop_on_an_unsupported_platform(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_autostart_click_is_a_noop_on_an_unsupported_platform(tmp_path: Path, monkeypatch) -> None:
     """Do nothing, rather than running Windows logic, on an unsupported platform."""
     _set_unsupported_platform(monkeypatch)
 
@@ -1392,9 +1366,7 @@ def test_run_without_tray_polls_without_a_browser_and_activates_notifications(
     monkeypatch.setattr(app.lifecycle, "install_signal_handlers", lambda: None)
     monkeypatch.setattr(app.lifecycle, "wait_for_shutdown", lambda: first_poll_done.wait(5))
     app.model.snapshot = _snapshot
-    app.desktop_notification_channel = SimpleNamespace(
-        activate=lambda: activate_calls.append(None)
-    )
+    app.desktop_notification_channel = SimpleNamespace(activate=lambda: activate_calls.append(None))
     try:
         app.run()
 

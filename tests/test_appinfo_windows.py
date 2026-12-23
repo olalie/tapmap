@@ -247,9 +247,7 @@ def test_resolve_verification_falls_back_to_trust_override_when_unsigned(monkeyp
     """Unsigned files consult WinVerifyTrust as a fallback."""
     backend = _bare_backend()
 
-    monkeypatch.setattr(
-        signature_info, "check_signature", lambda path: ("Unsigned", "None", None)
-    )
+    monkeypatch.setattr(signature_info, "check_signature", lambda path: ("Unsigned", "None", None))
     monkeypatch.setattr(
         trust_override, "check_trust_override", lambda path: (True, "Override Publisher")
     )

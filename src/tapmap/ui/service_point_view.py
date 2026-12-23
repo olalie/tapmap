@@ -88,11 +88,7 @@ class ServicePointViewBuilder:
             lon, lat = coord
             points.append((lon, lat))
 
-            ips = {
-                e["ip"]
-                for e in entries
-                if isinstance(e, dict) and isinstance(e.get("ip"), str)
-            }
+            ips = {e["ip"] for e in entries if isinstance(e, dict) and isinstance(e.get("ip"), str)}
             point_ips[idx] = list(ips)
 
             place = self._pick_place(entries)
@@ -410,7 +406,8 @@ class ServicePointViewBuilder:
         unique_procs = self._unique_processes(entries)
 
         display_proc_count = (
-            0 if self.is_docker and self._has_only_placeholder_processes(unique_procs)
+            0
+            if self.is_docker and self._has_only_placeholder_processes(unique_procs)
             else len(unique_procs)
         )
 
@@ -495,7 +492,7 @@ class ServicePointViewBuilder:
                         if s:
                             out.add(s)
         return sorted(out, key=str.lower)
-    
+
     @staticmethod
     def _has_only_placeholder_processes(processes: list[str]) -> bool:
         """Return True if process names only contain placeholder values."""
@@ -609,9 +606,7 @@ class ServicePointViewBuilder:
         processes = app.get("processes")
         procs = processes if isinstance(processes, list) else []
         proc_pids_raw = app.get("proc_pids")
-        proc_pids: dict[str, list[int]] = (
-            proc_pids_raw if isinstance(proc_pids_raw, dict) else {}
-        )
+        proc_pids: dict[str, list[int]] = proc_pids_raw if isinstance(proc_pids_raw, dict) else {}
 
         names = sorted(
             {p.strip() for p in procs if isinstance(p, str) and p.strip()}, key=str.lower
@@ -633,4 +628,3 @@ class ServicePointViewBuilder:
                 parts.append(name)
 
         return ", ".join(parts)
-

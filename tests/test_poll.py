@@ -1,4 +1,5 @@
 """Tests for poll decision logic."""
+
 import tapmap.state.poll as poll
 
 

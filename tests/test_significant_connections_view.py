@@ -261,15 +261,13 @@ def test_render_significant_connection_detail_shows_values_from_every_section() 
     assert _detail_value(children, "Event", "Timestamp").children == "2026-08-23 18:42:16"
     assert _detail_value(children, "Event", "Reason").children == "New application, New country"
     assert (
-        _detail_value(children, "Location", "Location").children
-        == "🇳🇱 Amsterdam, The Netherlands"
+        _detail_value(children, "Location", "Location").children == "🇳🇱 Amsterdam, The Netherlands"
     )
     assert _detail_value(children, "Location", "Coordinates").children == "Lat 52.37, Lon 4.89"
     assert _detail_value(children, "Application", "Application").children == "Firefox"
     assert "Verified" in _detail_value(children, "Application", "Verification").children
     assert (
-        _detail_value(children, "Connection", "Remote IP").children
-        == "2606:4700:4403::ac40:94eb"
+        _detail_value(children, "Connection", "Remote IP").children == "2606:4700:4403::ac40:94eb"
     )
     assert _detail_value(children, "Connection", "Protocol").children == "TCP"
     assert (

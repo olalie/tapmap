@@ -97,6 +97,7 @@ def _decide_map_click(
 
     return {"screen": "map_click", "t": now_iso, "payload": {"click_data": click_data}}
 
+
 def _decide_internal_navigation(
     *,
     trigger: Any,
@@ -190,6 +191,7 @@ def _decide_insights_entry_click(
         "payload": {"category": category, "value": value},
     }
 
+
 def decide_modal_route(
     *,
     trigger: Any,
@@ -228,7 +230,7 @@ def decide_modal_route(
     )
     if next_state is not None:
         return ModalRoute(action="apply", modal_state=next_state)
-    
+
     next_state = _decide_internal_navigation(
         trigger=trigger,
         now_iso=now_iso,

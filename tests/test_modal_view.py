@@ -12,11 +12,7 @@ from tapmap.ui.service_point_view import ServicePointViewBuilder
 
 
 def _click_data(idx: int = 0) -> dict:
-    return {
-        "points": [
-            {"customdata": {"kind": "geo_point", "idx": idx}, "lon": 1.0, "lat": 2.0}
-        ]
-    }
+    return {"points": [{"customdata": {"kind": "geo_point", "idx": idx}, "lon": 1.0, "lat": 2.0}]}
 
 
 def _builder() -> ModalTextBuilder:
@@ -55,10 +51,7 @@ def test_for_click_renders_color_span_as_html_span() -> None:
 
 def test_for_click_renders_multi_character_color_span_as_html_span() -> None:
     """A multi-character colored span (e.g. verification status text) renders as one html.Span."""
-    detail = (
-        'Firefox (Mozilla Corporation, '
-        '<span style="color:#00ff66">Trusted and signed</span>)'
-    )
+    detail = 'Firefox (Mozilla Corporation, <span style="color:#00ff66">Trusted and signed</span>)'
     view = {"details": {"0": detail}}
 
     result = _builder().for_click(_click_data(), view, is_docker=False)
@@ -90,10 +83,7 @@ def test_for_click_renders_exe_tag_as_clickable_span_with_tooltip() -> None:
 
 def test_for_click_assigns_distinct_ids_to_multiple_exe_tags() -> None:
     """Multiple executable entries in one panel get unique pattern-matching ids."""
-    detail = (
-        '<exe full="C:\\a.exe">C:\\a.exe</exe>\n'
-        '<exe full="C:\\b.exe">C:\\b.exe</exe>'
-    )
+    detail = '<exe full="C:\\a.exe">C:\\a.exe</exe>\n<exe full="C:\\b.exe">C:\\b.exe</exe>'
     view = {"details": {"0": detail}}
 
     result = _builder().for_click(_click_data(), view, is_docker=False)

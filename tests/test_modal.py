@@ -341,6 +341,7 @@ def test_decide_modal_route_applies_screen_change_when_menu_screen_is_selected()
         },
     )
 
+
 def test_decide_modal_route_applies_map_click_after_higher_priority_checks() -> None:
     """Return an apply route for a map click when higher priority rules do not match."""
     click_data = {"points": [{"customdata": "x"}]}

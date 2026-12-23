@@ -62,6 +62,7 @@ class RuntimeContext:
         """Return the directory containing GeoIP databases."""
         return self.app_data_dir
 
+
 def _get_app_data_dir(meta: AppMeta) -> Path:
     """Return application data directory for the current runtime."""
     data_dir = os.environ.get("TAPMAP_DATA_DIR")
@@ -71,6 +72,7 @@ def _get_app_data_dir(meta: AppMeta) -> Path:
         return app_dir
 
     return ensure_native_app_data_dir(meta.name)
+
 
 def _get_security_extensions_dir(is_frozen: bool, run_dir: Path) -> Path:
     """Return the directory containing the Microsoft Security Extensions DLLs.
@@ -85,6 +87,7 @@ def _get_security_extensions_dir(is_frozen: bool, run_dir: Path) -> Path:
 
     return run_dir.parent.parent / "third_party" / "microsoft_security_extensions"
 
+
 def _get_tray_icon_path(is_frozen: bool, run_dir: Path) -> Path:
     """Return the path to the tray icon image asset.
 
@@ -97,6 +100,7 @@ def _get_tray_icon_path(is_frozen: bool, run_dir: Path) -> Path:
 
     return run_dir / "assets" / "tapmap.ico"
 
+
 def _get_server_host(is_docker: bool) -> str:
     """Return server bind host for the current runtime."""
     host = os.environ.get("TAPMAP_HOST")
@@ -108,9 +112,11 @@ def _get_server_host(is_docker: bool) -> str:
 
     return "127.0.0.1"
 
+
 def _get_server_port() -> int:
     """Return server port for the current runtime."""
     return int(os.environ.get("TAPMAP_PORT", str(SERVER_PORT)))
+
 
 def _get_launch_browser(no_browser: bool) -> bool:
     """Return whether to launch the browser automatically."""
@@ -147,6 +153,7 @@ def _get_cache_retention_min() -> int:
     except ValueError:
         return CACHE_RETENTION_MIN
 
+
 def _get_notification_learning_days() -> int:
     """Return the configured notification learning period in active days."""
     value = os.environ.get("TAPMAP_NOTIFICATION_LEARNING_DAYS")
@@ -163,6 +170,7 @@ def _get_notification_learning_days() -> int:
         return parsed
 
     return NOTIFICATION_LEARNING_DAYS
+
 
 def _detect_docker() -> bool:
     """Return True when running in Docker."""
@@ -192,6 +200,7 @@ def _get_location_override() -> tuple[float, float] | None:
         return (lon, lat)
 
     return None
+
 
 def build_runtime(meta: AppMeta, *, no_browser: bool = False) -> RuntimeContext:
     """Build the runtime context for the current OS and execution mode."""
@@ -229,6 +238,7 @@ def build_runtime(meta: AppMeta, *, no_browser: bool = False) -> RuntimeContext:
         tray_icon_path=tray_icon_path,
         notification_learning_days=notification_learning_days,
     )
+
 
 def _detect_network_backend() -> tuple[str, str]:
     """Return network backend name and version."""

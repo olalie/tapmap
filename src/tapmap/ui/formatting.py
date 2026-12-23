@@ -73,6 +73,7 @@ def country_flag(code: str | None) -> str:
     code = code.upper()
     return chr(127397 + ord(code[0])) + chr(127397 + ord(code[1]))
 
+
 # Display-only; never stored in ApplicationMetadata/ui_cache (those use None).
 PENDING_VERIFICATION_STATUS = "pending"
 

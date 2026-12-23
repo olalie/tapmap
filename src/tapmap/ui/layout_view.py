@@ -299,9 +299,7 @@ def _menu_toggle_button(label: str, btn_id: str, is_checked: bool) -> html.Butto
     )
 
 
-def _autostart_button(
-    *, supported: bool, display_state: str, disabled: bool
-) -> html.Button | None:
+def _autostart_button(*, supported: bool, display_state: str, disabled: bool) -> html.Button | None:
     """Render the "Run TapMap automatically" control."""
     if not supported:
         return None

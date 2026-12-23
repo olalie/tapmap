@@ -16,6 +16,7 @@ ACTION_TYPE_EXEC: Final[int] = 0  # TASK_ACTION_EXEC
 @dataclass(frozen=True)
 class TaskInfo:
     """Information used to identify a Task Scheduler task."""
+
     enabled: bool
     logon_type: int
     run_level: int
@@ -52,10 +53,9 @@ def is_recognized_as_ours(task: TaskInfo, *, current_username: str, exe_path: st
     if task.trigger_count != 1 or not task.trigger_is_logon:
         return False
     # The old installer did not set Trigger.UserId. If present, it must match.
-    if (
-        task.trigger_user_id is not None
-        and normalize_user_id(task.trigger_user_id) != normalize_user_id(current_username)
-    ):
+    if task.trigger_user_id is not None and normalize_user_id(
+        task.trigger_user_id
+    ) != normalize_user_id(current_username):
         return False
     if normalize_user_id(task.principal_user_id) != normalize_user_id(current_username):
         return False

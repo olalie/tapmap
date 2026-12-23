@@ -151,9 +151,7 @@ class TapMap:
             "menu_exit",
         }
     )
-    MENU_COMMANDS: ClassVar[frozenset[str]] = frozenset(
-        {"menu_clear_cache", "menu_export_cache"}
-    )
+    MENU_COMMANDS: ClassVar[frozenset[str]] = frozenset({"menu_clear_cache", "menu_export_cache"})
 
     MIN_FLASH_S = 3.0
 
@@ -188,9 +186,7 @@ class TapMap:
         self.connection_state = ConnectionState(
             cache_retention_min=self.runtime.cache_retention_min
         )
-        self.unmapped_state = UnmappedState(
-            cache_retention_min=self.runtime.cache_retention_min
-        )
+        self.unmapped_state = UnmappedState(cache_retention_min=self.runtime.cache_retention_min)
         self._status_cache = StatusCache(cache_retention_min=self.runtime.cache_retention_min)
         # Technical details setting the current ui_view was built with, so a
         # setting change can trigger an immediate rebuild instead of waiting for
@@ -463,9 +459,7 @@ class TapMap:
             "geo_provider": geo_provider,
             # The disk date describes the open readers only when both name the same provider.
             "geo_database_date": (
-                geo_status["local_display_date"]
-                if geo_status["provider"] == geo_provider
-                else None
+                geo_status["local_display_date"] if geo_status["provider"] == geo_provider else None
             ),
             "notification_learning_days": self.runtime.notification_learning_days,
             "desktop_notifications_available": self.desktop_notification_channel is not None,
@@ -688,7 +682,7 @@ class TapMap:
         start = self.geodb_runner.run if action == "recheck" else self.geodb_runner.start
         start(action, lambda: self._run_geodb_operation(handler))
         return self.geodb_runner.state()
-   
+
     def _handle_clear_cache(
         self, status_cache: StatusCache, technical_details_enabled: bool
     ) -> tuple[Any, Any, Any, Any, Any]:
@@ -1298,7 +1292,7 @@ class TapMap:
                 (Output("btn_install_maxmind", "disabled"), True, False),
                 (Output("btn_update_databases", "disabled"), True, False),
                 (Output("btn_check_databases", "disabled"), True, False),
-],
+            ],
             prevent_initial_call=True,
         )
         def geodb_controller(
@@ -1356,7 +1350,7 @@ class TapMap:
             if data.get("version") == state["version"]:
                 raise PreventUpdate
             return state
-        
+
     def _register_os_callbacks(self) -> None:
         @self.app.callback(
             Input("btn_open_data", "n_clicks", allow_optional=True),
@@ -1877,7 +1871,7 @@ class TapMap:
                 current_state.get("screen") if isinstance(current_state, dict) else None
             )
             trigger = ctx.triggered_id
-       
+
             if trigger == "btn_close":
                 return None
 
@@ -1912,7 +1906,7 @@ class TapMap:
 
             if route.action == "apply":
                 return route.modal_state
-              
+
             return no_update
 
         @self.app.callback(
@@ -1933,7 +1927,7 @@ class TapMap:
         )
         def render_map(ui_view: Any, selected_country: Any, camera_mode: Any) -> Any:
             view = self._ensure_dict(ui_view)
-            fit_connections = (camera_mode == "connections")
+            fit_connections = camera_mode == "connections"
 
             if "points" not in view:
                 return no_update
@@ -2358,11 +2352,7 @@ class TapMap:
             try:
                 lock = json.loads(self._lock_path.read_text(encoding="utf-8"))
 
-                if (
-                    isinstance(lock, dict)
-                    and "pid" in lock
-                    and "create_time" in lock
-                ):
+                if isinstance(lock, dict) and "pid" in lock and "create_time" in lock:
                     running_process = psutil.Process(int(lock["pid"]))
 
                     if running_process.create_time() == float(lock["create_time"]):

@@ -213,8 +213,9 @@ def test_refresh_pending_app_verifications_updates_all_three_states() -> None:
     assert significant_event["reasons"] == ["new_app"]
 
 
-def test_refresh_pending_app_verifications_queries_significant_connections_only_pending_exe(
-) -> None:
+def test_refresh_pending_app_verifications_queries_significant_connections_only_pending_exe() -> (
+    None
+):
     """Verify backfill after an executable has left the live connection states."""
     app = _bare_app()
     app.significant_connections.add(_pending_significant_event(exe="/opt/gone.exe"))
@@ -998,9 +999,7 @@ def test_render_modal_shows_unavailable_message_when_significant_connection_is_g
     )
 
     assert body_class == "modal-body"
-    assert any(
-        isinstance(c, html.Pre) and "no longer available" in c.children for c in children
-    )
+    assert any(isinstance(c, html.Pre) and "no longer available" in c.children for c in children)
 
 
 def _render_insights_entry(app: TapMap, category: str, value: str) -> list:
@@ -1071,9 +1070,7 @@ def test_render_modal_shows_unavailable_message_when_insights_entry_is_gone() ->
 
     children = _render_insights_entry(app, "applications", "Firefox")
 
-    assert any(
-        isinstance(c, html.Pre) and "no longer available" in c.children for c in children
-    )
+    assert any(isinstance(c, html.Pre) and "no longer available" in c.children for c in children)
 
 
 def _kv_value(children: list, label: str) -> str | None:
@@ -1098,9 +1095,7 @@ def test_render_modal_menu_about_reflects_the_live_notifications_toggle(tmp_path
         modal_state = {"screen": "menu_about", "t": "2026-01-01T00:00:00", "payload": {}}
         snapshot = {"runtime_info": {"desktop_notifications_available": True}}
 
-        enabled_children, _ = app._render_modal(
-            modal_state, snapshot, None, "", None, False, True
-        )
+        enabled_children, _ = app._render_modal(modal_state, snapshot, None, "", None, False, True)
         disabled_children, _ = app._render_modal(
             modal_state, snapshot, None, "", None, False, False
         )

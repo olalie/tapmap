@@ -21,6 +21,7 @@ from .maxmind import InvalidCredentialsError, MaxMindProvider
 
 logger = logging.getLogger(__name__)
 
+
 class GeoDbResponse(TypedDict):
     """Service payload contract for GeoDB callbacks."""
 
