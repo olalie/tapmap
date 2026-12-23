@@ -286,6 +286,17 @@ def test_tapmap_layout_has_significant_connections_menu_entry(tmp_path: Path) ->
         app.close()
 
 
+def test_modal_body_disables_click_tracking(tmp_path: Path) -> None:
+    """Disable n_clicks tracking on modal_body, which has no click callbacks."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        modal_body = _find_component(app.app.layout(), "modal_body")
+        assert modal_body is not None
+        assert modal_body.disable_n_clicks is True
+    finally:
+        app.close()
+
+
 def test_resolve_maxmind_credentials_prefers_ui_values(monkeypatch, tmp_path: Path) -> None:
     """UI MaxMind credentials override stored values when both are present."""
     app = TapMap(_runtime_ctx(tmp_path))

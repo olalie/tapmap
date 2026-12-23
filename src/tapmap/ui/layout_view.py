@@ -194,6 +194,7 @@ def render_layout(
                                 id="modal_body",
                                 className=initial_body_class,
                                 children=initial_body_children,
+                                disable_n_clicks=True,
                             ),
                             html.Div(
                                 className="mx-modal-actions",
