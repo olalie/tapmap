@@ -101,7 +101,7 @@ All data is collected locally on your machine.
 
 - Hover map markers to see applications using the selected network operator
 - Click map markers for detailed application information
-- Enable **Technical details** in the **NETWORK** menu to display executable paths, processes, PIDs, signatures, and other technical information
+- Enable **Technical details (T)** in the menu to display executable paths, processes, PIDs, signatures, and other technical information
 - Open the menu in the upper-left corner to access Insights and network tools
 - Open the Daily Activity Report with **D**
 - Open Significant Connections with **S**
@@ -221,7 +221,7 @@ Interactive world map with live connections, application information, operating 
 
 #### Application information
 
-Hover over map markers to see the applications using each network operator. Click a marker for additional application details or enable **Technical details** for executable paths, processes, PIDs, signatures, and other technical information.
+Hover over map markers to see the applications using each network operator. Click a marker for additional application details or enable **Technical details (T)** for executable paths, processes, PIDs, signatures, and other technical information. The setting applies to map tooltips, map detail windows, and Unmapped public services.
 
 ![Application information](docs/images/application_info.png)
 
@@ -258,7 +258,6 @@ Inspect connections that could not be geolocated and therefore do not appear on 
 | U   | Unmapped public services |
 | L   | Established LAN/LOCAL services |
 | O   | Open ports |
-| T   | Toggle Technical details |
 | G   | GeoIP Database Management |
 | R   | Run TapMap automatically (menu open) |
 | E   | Export cache |
@@ -266,6 +265,7 @@ Inspect connections that could not be geolocated and therefore do not appear on 
 | H   | Help |
 | A   | About |
 | Z   | Fit Connections |
+| T   | Toggle Technical details |
 | X   | Exit |
 | ESC | Close window |
 

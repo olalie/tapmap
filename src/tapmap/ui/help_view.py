@@ -178,7 +178,8 @@ def render_help() -> list[Any]:
         ),
         html.H2("Menu"),
         html.P(
-            "The menu is organized into the expandable sections INSIGHTS, NETWORK, TOOLS, and INFO."
+            "The menu is organized into the expandable sections INSIGHTS, NETWORK, TOOLS, and "
+            "INFO, followed by Technical details (T) and Exit (X)."
         ),
         html.Table(
             className="mx-table mx-kv",
@@ -198,8 +199,7 @@ def render_help() -> list[Any]:
                             [
                                 html.Td("NETWORK"),
                                 html.Td(
-                                    "Unmapped public services, LAN/LOCAL services, open ports, "
-                                    "and the Technical details option."
+                                    "Unmapped public services, LAN/LOCAL services, and open ports."
                                 ),
                             ]
                         ),
@@ -295,13 +295,6 @@ def render_help() -> list[Any]:
                         ),
                         html.Tr(
                             [
-                                html.Td("T"),
-                                html.Td("Toggle Technical details"),
-                                html.Td("Option"),
-                            ]
-                        ),
-                        html.Tr(
-                            [
                                 html.Td("G"),
                                 html.Td("Open GeoIP Database Management"),
                                 html.Td("Window"),
@@ -319,6 +312,13 @@ def render_help() -> list[Any]:
                         html.Tr([html.Td("H"), html.Td("Help"), html.Td("Window")]),
                         html.Tr([html.Td("A"), html.Td("About"), html.Td("Window")]),
                         html.Tr([html.Td("Z"), html.Td("Fit mapped connections"), html.Td("Map")]),
+                        html.Tr(
+                            [
+                                html.Td("T"),
+                                html.Td("Toggle Technical details"),
+                                html.Td("Option"),
+                            ]
+                        ),
                         html.Tr([html.Td("X"), html.Td("Exit"), html.Td("Exit")]),
                         html.Tr([html.Td("ESC"), html.Td("Close window"), html.Td("Window")]),
                     ]
@@ -355,12 +355,20 @@ def render_help() -> list[Any]:
         ),
         html.P(
             [
-                "Enable ",
-                html.B("Technical details"),
-                " in the NETWORK section of the menu to display executable paths, "
-                "processes, PIDs, signatures, and other technical information.",
+                html.B("Technical details (T)"),
+                " switches between simplified and technical views in map tooltips, "
+                "map detail windows, and Unmapped public services.",
             ]
         ),
+        html.P(
+            "Press T to switch views. If a tooltip is already visible, move the pointer away "
+            "from the marker and hover over it again to see the change."
+        ),
+        html.P(
+            "If a detail window or Unmapped public services is already open, close and "
+            "reopen it to see the change."
+        ),
+        html.P("LAN/LOCAL services and Open ports are unaffected by this setting."),
         html.P(
             "When process information is available, TapMap identifies the process handling "
             "the connection. Process information depends on TapMap's privileges. If an "

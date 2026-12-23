@@ -71,10 +71,10 @@ class ServicePointViewBuilder:
 
         Args:
             cache: Per-service cache from ConnectionState.merge/clear.
-            technical_details_enabled: When True, hover summaries use the
-                connection-oriented format. When False, hover summaries use
-                the application-oriented format. Click details are
-                unaffected either way.
+            technical_details_enabled: When True, hover summaries and
+                click details use the connection-oriented technical format.
+                When False, both use the application-oriented format with
+                applications grouped by network operator.
         """
         groups = self._group_by_coord(cache if isinstance(cache, dict) else {})
 

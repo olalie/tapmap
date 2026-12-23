@@ -140,11 +140,6 @@ def render_layout(
                                     _menu_button("Unmapped public services (U)", "menu_unmapped"),
                                     _menu_button("LAN/LOCAL services (L)", "menu_lan_local"),
                                     _menu_button("Open ports (O)", "menu_open_ports"),
-                                    _menu_toggle_button(
-                                        "Technical details (T)",
-                                        "menu_technical_details",
-                                        initial_technical_details_on,
-                                    ),
                                 ],
                                 className="mx-acc-body",
                             ),
@@ -181,6 +176,11 @@ def render_layout(
                             ),
                         ],
                         className="mx-acc-section",
+                    ),
+                    _menu_toggle_button(
+                        "Technical details (T)",
+                        "menu_technical_details",
+                        initial_technical_details_on,
                     ),
                     _menu_button("Exit (X)", "menu_exit"),
                 ],
