@@ -1,5 +1,26 @@
 # Unreleased
 
+### Features
+- TapMap now warns when the City or ASN database in use is more than 30 days old. A yellow warning icon appears in the status line and opens GeoIP Database Management, which shows the same warning. The age is read from the local databases, without contacting the provider.
+
+### Improvements
+- Open ports now shows the bind scope **ALL** for sockets bound to all local addresses (`0.0.0.0` or `::`). **PUBLIC** is now used only for specific public IP addresses.
+- Adjusted the column widths in Open ports. Hovering over a column heading in a table window now shows its full text.
+- **Technical details (T)** has moved from the NETWORK section to the main menu, directly above **Exit (X)**.
+
+### Fixes
+- Fixed an issue where clicking inside a window could replace its title with a loading spinner.
+- Failures to open the browser are now written to the TapMap log. Previously, they were ignored without any message.
+
+### Maintenance
+- Applied Ruff formatting across the codebase.
+
+### Documentation
+- Documented the GeoIP database age warning.
+- Clarified in Help and the documentation which views **Technical details** affects, and when an open window must be reopened to show the change.
+- Explained the bind scopes in Help, and that bind scope does not determine whether a service can be reached from another device or the internet.
+- Updated community acknowledgements.
+
 ## 1.16.1 - 2026-12-13
 
 ### Packaging

@@ -67,12 +67,7 @@ class MapUI:
         h = sin_dlat * sin_dlat + math.cos(lat1_rad) * math.cos(lat2_rad) * sin_dlon * sin_dlon
         return 2.0 * radius_km * math.asin(min(1.0, math.sqrt(h)))
 
-    def _add_world_layer(
-        self,
-        fig: go.Figure,
-        *,
-        selected_country: str | None
-    ) -> None:
+    def _add_world_layer(self, fig: go.Figure, *, selected_country: str | None) -> None:
         """Add world layer. Highlight selected country when provided."""
         line_colors = ["#66FF66"] * len(self.COUNTRY_CODES)
         line_widths = [0.5] * len(self.COUNTRY_CODES)
@@ -120,14 +115,14 @@ class MapUI:
         return zoom_flags
 
     def _add_connection_lines(
-            self,
-            fig: go.Figure,
-            *,
-            geo_points: list[LonLat],
-            my_lon: float,
-            my_lat: float,
-            zoom_flags: list[bool],
-        ) -> None:
+        self,
+        fig: go.Figure,
+        *,
+        geo_points: list[LonLat],
+        my_lon: float,
+        my_lat: float,
+        zoom_flags: list[bool],
+    ) -> None:
         """Add lines from local position to each geo_point."""
         for i, (lon, lat) in enumerate(geo_points):
             line_color = self.COLOR_ZOOM if zoom_flags[i] else self.COLOR_NORMAL
@@ -214,9 +209,12 @@ class MapUI:
         fit_connections: bool = False,
     ) -> None:
         """Configure map projection and camera."""
-        
+
         def camera_from_bounds(
-            min_lon: float, max_lon: float, min_lat: float, max_lat: float,
+            min_lon: float,
+            max_lon: float,
+            min_lat: float,
+            max_lat: float,
             *,
             scale_factor: float,
         ) -> tuple[dict[str, float], float]:
@@ -245,19 +243,23 @@ class MapUI:
             lats = [lat for _, lat in points]
 
             camera_center, camera_scale = camera_from_bounds(
-                min(lons), max(lons), min(lats), max(lats),
+                min(lons),
+                max(lons),
+                min(lats),
+                max(lats),
                 scale_factor=0.95,
             )
-        
+
         # Zoom to the selected country.
         elif isinstance(selected_country, str):
             try:
-                min_lon, max_lon, min_lat, max_lat = get_bounds(
-                    selected_country.upper()
-                )
+                min_lon, max_lon, min_lat, max_lat = get_bounds(selected_country.upper())
 
                 camera_center, camera_scale = camera_from_bounds(
-                    min_lon, max_lon, min_lat, max_lat,
+                    min_lon,
+                    max_lon,
+                    min_lat,
+                    max_lat,
                     scale_factor=0.50,
                 )
 

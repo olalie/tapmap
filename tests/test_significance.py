@@ -175,9 +175,7 @@ def test_unmapped_only_app_is_not_new_after_restart(tmp_path: Path) -> None:
         (31, True),
     ],
 )
-def test_check_and_update_30_day_boundary(
-    days_since_last_seen: int, expected_is_new: bool
-) -> None:
+def test_check_and_update_30_day_boundary(days_since_last_seen: int, expected_is_new: bool) -> None:
     """A value is new again once it has been at least 30 days since it was last recorded."""
     today = 738000
     history = SignificanceHistory(

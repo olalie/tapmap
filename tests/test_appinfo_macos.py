@@ -197,9 +197,7 @@ def test_resolve_verification_unrecognized_publisher_falls_back_to_unknown_creat
     """A verified state with no parsed publisher still resolves creator to Unknown."""
     backend = MacOSAppInfoBackend()
 
-    monkeypatch.setattr(
-        sig_info, "check_signature", lambda path: ("DeveloperSigned", None, None)
-    )
+    monkeypatch.setattr(sig_info, "check_signature", lambda path: ("DeveloperSigned", None, None))
     monkeypatch.setattr(sig_info, "check_notarized", lambda path: False)
 
     metadata = backend.resolve_verification("/opt/homebrew/bin/tool", None, _identity())

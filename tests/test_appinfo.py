@@ -305,9 +305,7 @@ def test_lookup_does_not_resubmit_while_verification_is_in_flight(
     assert backend.verification_calls == ["/apps/foo.exe"]
 
 
-def test_lookup_dedupes_concurrent_threads(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_lookup_dedupes_concurrent_threads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Several threads racing on one brand-new exe verify it exactly once."""
     backend = _FakeBackend(defer=True)
     _install_fake_backend(monkeypatch, backend)

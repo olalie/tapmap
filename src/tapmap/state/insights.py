@@ -16,7 +16,8 @@ class InsightStateItem(TypedDict):
     l: anchor_day (bitmap reference; bit i = observed on day l - i)
     m: 30-day activity bitmask (bit 0 = today, bit 29 = oldest retained day)
     """
-    l: int   # noqa
+
+    l: int  # noqa
     m: int
 
 
@@ -28,6 +29,7 @@ class InsightMetaItem(TypedDict, total=False):
     ci: city
     ao: asn_org
     """
+
     co: str | None
     cc: str | None
     ci: str | None
@@ -40,6 +42,7 @@ InsightsMeta = dict[str, InsightMetaItem]
 
 class Insights(TypedDict):
     """Insights data structure."""
+
     state: InsightsState
     meta: InsightsMeta
 
@@ -50,10 +53,12 @@ class EntryHistory(TypedDict):
     last_seen_day and first_seen_day are date ordinals within the window.
     days contains 30 flags, oldest first; the last flag is the window's final day.
     """
+
     last_seen_day: int
     first_seen_day: int
     active_days: int
     days: list[bool]
+
 
 def process_insights(
     items: list[dict[str, Any]],

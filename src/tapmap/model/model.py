@@ -185,14 +185,16 @@ class Model:
 
     @staticmethod
     def _bind_scope(ip: str | None) -> str:
+        """Return ALL, PUBLIC, LAN, LOCAL, or UNKNOWN for a local bind address."""
         if not ip:
             return "UNKNOWN"
-        if ip in ("0.0.0.0", "::"):
-            return "PUBLIC"
         try:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return "UNKNOWN"
+        # Checked first: ipaddress also classifies unspecified addresses as private.
+        if addr.is_unspecified:
+            return "ALL"
         if addr.is_loopback:
             return "LOCAL"
         if addr.is_private or addr.is_link_local:

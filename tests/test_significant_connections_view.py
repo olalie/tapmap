@@ -107,6 +107,22 @@ def test_table_headers_match_the_required_columns() -> None:
     ]
 
 
+def test_table_headers_have_full_text_tooltips_except_empty_heading() -> None:
+    """Each named header carries its full text as a tooltip; the unlabeled header has none."""
+    table = _table([_event()])
+    thead = next(c for c in table.children if isinstance(c, html.Thead))
+    titles = [getattr(th, "title", None) for th in thead.children.children]
+
+    assert titles == [
+        "Timestamp",
+        "Reason",
+        "Location",
+        "Network operator",
+        "Application",
+        None,
+    ]
+
+
 def test_one_row_per_persisted_event() -> None:
     """Each persisted event produces exactly one row."""
     table = _table([_event(ip="1.1.1.1"), _event(ip="2.2.2.2"), _event(ip="3.3.3.3")])
@@ -261,15 +277,13 @@ def test_render_significant_connection_detail_shows_values_from_every_section() 
     assert _detail_value(children, "Event", "Timestamp").children == "2026-08-23 18:42:16"
     assert _detail_value(children, "Event", "Reason").children == "New application, New country"
     assert (
-        _detail_value(children, "Location", "Location").children
-        == "🇳🇱 Amsterdam, The Netherlands"
+        _detail_value(children, "Location", "Location").children == "🇳🇱 Amsterdam, The Netherlands"
     )
     assert _detail_value(children, "Location", "Coordinates").children == "Lat 52.37, Lon 4.89"
     assert _detail_value(children, "Application", "Application").children == "Firefox"
     assert "Verified" in _detail_value(children, "Application", "Verification").children
     assert (
-        _detail_value(children, "Connection", "Remote IP").children
-        == "2606:4700:4403::ac40:94eb"
+        _detail_value(children, "Connection", "Remote IP").children == "2606:4700:4403::ac40:94eb"
     )
     assert _detail_value(children, "Connection", "Protocol").children == "TCP"
     assert (

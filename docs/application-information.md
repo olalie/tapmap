@@ -47,7 +47,11 @@ How applications are identified and verified differs between operating systems. 
 
 ## Technical details
 
-Enable **Technical details** from the **NETWORK** menu or press **T** to display additional network and process information, including:
+**Technical details (T)** switches between simplified and technical views in map tooltips, map detail windows, and Unmapped public services. Turn it on or off from the main menu, directly above **Exit (X)**, or press **T**.
+
+If a detail window or Unmapped public services is already open, close and reopen it to see the change. LAN/LOCAL services and Open ports are unaffected by this setting.
+
+The technical view displays additional network and process information, including:
 
 - IP addresses, ports, and protocols
 - Process names and process IDs (PIDs)

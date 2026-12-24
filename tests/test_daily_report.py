@@ -63,10 +63,10 @@ def test_get_max_history_days_returns_zero_for_empty_insights() -> None:
 def test_get_max_history_days_finds_maximum_across_all_categories() -> None:
     """Return the longest bitmask length across all four categories."""
     insights = {
-        "applications": {"App": {"m": (1 << 20) - 1}},   # bit_length=20
-        "countries":    {"US":  {"m": (1 << 30) - 1}},   # bit_length=30
-        "providers":    {"P1":  {"m": (1 << 10) - 1}},   # bit_length=10
-        "ports":        {"443": {"m": (1 << 15) - 1}},   # bit_length=15
+        "applications": {"App": {"m": (1 << 20) - 1}},  # bit_length=20
+        "countries": {"US": {"m": (1 << 30) - 1}},  # bit_length=30
+        "providers": {"P1": {"m": (1 << 10) - 1}},  # bit_length=10
+        "ports": {"443": {"m": (1 << 15) - 1}},  # bit_length=15
     }
     assert get_max_history_days(insights) == 30
 
@@ -75,8 +75,8 @@ def test_get_max_history_days_skips_missing_and_non_int_bitmask() -> None:
     """Skip entries with no 'm' key or a non-integer bitmask."""
     insights = {
         "applications": {
-            "AppA": {},               # no 'm' key
-            "AppB": {"m": "bad"},     # non-int
+            "AppA": {},  # no 'm' key
+            "AppB": {"m": "bad"},  # non-int
             "AppC": {"m": (1 << 7) - 1},  # valid, bit_length=7
         }
     }
@@ -96,8 +96,8 @@ def test_count_new_today_counts_only_entries_with_m_equal_to_one() -> None:
     state = {
         "new1": {"m": 1},
         "new2": {"m": 1},
-        "old1": {"m": 0b11},   # active 2 days, not new
-        "old2": {"m": 0},      # zeroed
+        "old1": {"m": 0b11},  # active 2 days, not new
+        "old2": {"m": 0},  # zeroed
     }
     assert count_new_today(state) == 2
 
@@ -187,10 +187,10 @@ def test_build_recurrence_counts_classifies_items_correctly() -> None:
     """Place each item into the correct recurrence bucket."""
     # With history_days=30: 1→Seen once, 4→Occasional, 12→Recurring, 25→Stable
     state = {
-        "seen_once":  {"m": 1},
-        "occasional": {"m": (1 << 4) - 1},    # bit_count=4
-        "recurring":  {"m": (1 << 12) - 1},   # bit_count=12
-        "stable":     {"m": (1 << 25) - 1},   # bit_count=25
+        "seen_once": {"m": 1},
+        "occasional": {"m": (1 << 4) - 1},  # bit_count=4
+        "recurring": {"m": (1 << 12) - 1},  # bit_count=12
+        "stable": {"m": (1 << 25) - 1},  # bit_count=25
     }
     counts = build_recurrence_counts(state, history_days=30)
 
@@ -205,7 +205,7 @@ def test_build_recurrence_counts_classifies_items_correctly() -> None:
 
 def test_build_recurrence_examples_returns_none_tuple_for_missing_category() -> None:
     """Return (category, None, None) for categories with no matching items."""
-    state = {"AppStable": {"m": (1 << 25) - 1}}   # 25 active days → Stable
+    state = {"AppStable": {"m": (1 << 25) - 1}}  # 25 active days → Stable
     examples = build_recurrence_examples(state, history_days=30)
 
     by_cat = {cat: (name, days) for cat, name, days in examples}
@@ -220,7 +220,7 @@ def test_build_recurrence_examples_returns_none_tuple_for_missing_category() -> 
 def test_build_recurrence_examples_day_strip_matches_bitmask() -> None:
     """Verify the day-strip boolean list mirrors the bitmask bit pattern."""
     # m=0b111: bits 0, 1, 2 set → last three positions active
-    state = {"App": {"m": 0b111}}   # bit_count=3 → Occasional with history=30
+    state = {"App": {"m": 0b111}}  # bit_count=3 → Occasional with history=30
     examples = build_recurrence_examples(state, history_days=30)
 
     by_cat = {cat: days for cat, _, days in examples}
@@ -242,14 +242,14 @@ def test_compute_activity_days_fraction_returns_zero_for_empty_state() -> None:
 
 def test_compute_activity_days_fraction_all_stable_returns_one() -> None:
     """Return 1.0 when all entity-days come from Stable items."""
-    state = {"App": {"m": (1 << 25) - 1}}   # 25 active days, Stable with history=30
+    state = {"App": {"m": (1 << 25) - 1}}  # 25 active days, Stable with history=30
     assert compute_activity_days_fraction(state, history_days=30) == 1.0
 
 
 def test_compute_activity_days_fraction_all_transient_returns_zero() -> None:
     """Return 0.0 when all entity-days come from Occasional or Seen-once items."""
     state = {
-        "a": {"m": 1},              # Seen once
+        "a": {"m": 1},  # Seen once
         "b": {"m": (1 << 4) - 1},  # Occasional (4 active days, history=30)
     }
     assert compute_activity_days_fraction(state, history_days=30) == 0.0
@@ -308,7 +308,7 @@ def test_build_intro_text_sparse_history() -> None:
 def test_build_intro_text_partial_window() -> None:
     """Report the numeric day count when history is a partial window."""
     result = build_intro_text(15)
-    assert "15" in result   # NUMBER_WORDS only covers 0-10
+    assert "15" in result  # NUMBER_WORDS only covers 0-10
     assert "rolling" not in result
 
 
@@ -393,21 +393,21 @@ def test_build_provider_concentration_cumulative_percentages_descending_order() 
     """Sort by activity descending and compute correct cumulative percentages."""
     # p1=20 active days, p2=10 active days → total=30
     state = {
-        "p1": {"m": (1 << 20) - 1},   # bit_count=20
-        "p2": {"m": (1 << 10) - 1},   # bit_count=10
+        "p1": {"m": (1 << 20) - 1},  # bit_count=20
+        "p2": {"m": (1 << 10) - 1},  # bit_count=10
     }
     result = build_provider_concentration(state)
     pcts = result["cumulative_pcts"]
 
     assert result["total_providers"] == 2
-    assert abs(pcts[0] - 200 / 3) < 0.01   # 20/30 * 100 ≈ 66.67
+    assert abs(pcts[0] - 200 / 3) < 0.01  # 20/30 * 100 ≈ 66.67
     assert pcts[1] == 100.0
 
 
 def test_build_provider_concentration_skips_zero_activity_entries() -> None:
     """Exclude providers with a zero bitmask."""
     state = {
-        "active":   {"m": (1 << 10) - 1},
+        "active": {"m": (1 << 10) - 1},
         "inactive": {"m": 0},
     }
     result = build_provider_concentration(state)
@@ -419,9 +419,7 @@ def test_build_provider_concentration_skips_zero_activity_entries() -> None:
 
 def test_build_providers_summary_no_providers() -> None:
     """Return a 'no activity' message when there are no providers."""
-    result = build_providers_summary(
-        ProviderConcentration(total_providers=0, cumulative_pcts=[])
-    )
+    result = build_providers_summary(ProviderConcentration(total_providers=0, cumulative_pcts=[]))
     assert "No provider activity" in result
 
 
@@ -534,7 +532,7 @@ def test_build_today_text_two_categories_joined_with_and() -> None:
     """Join two active categories with 'and'."""
     insights = {
         "applications": {"App": {"m": 1}},
-        "providers":    {"P1": {"m": 1}, "P2": {"m": 1}},
+        "providers": {"P1": {"m": 1}, "P2": {"m": 1}},
     }
     result = build_today_text(insights)
     assert "One new app" in result
@@ -547,8 +545,8 @@ def test_build_today_text_three_categories_uses_comma_and() -> None:
     """Join three active categories with commas and 'and' before the last."""
     insights = {
         "applications": {"App": {"m": 1}},
-        "providers":    {"P1":  {"m": 1}},
-        "countries":    {"US":  {"m": 1}},
+        "providers": {"P1": {"m": 1}},
+        "countries": {"US": {"m": 1}},
     }
     result = build_today_text(insights)
     assert "One new app" in result
@@ -564,11 +562,20 @@ def test_build_report_data_returns_all_required_keys() -> None:
     """Verify build_report_data returns a complete DailyReportData structure."""
     report = build_report_data({})
     required = {
-        "history_days", "intro_text", "today_text", "activity_pattern_text",
-        "application_total", "application_counts", "recurrence_labels",
-        "recurrence_examples", "applications_summary",
-        "provider_concentration", "providers_summary",
-        "country_total", "countries_summary", "country_map_points",
+        "history_days",
+        "intro_text",
+        "today_text",
+        "activity_pattern_text",
+        "application_total",
+        "application_counts",
+        "recurrence_labels",
+        "recurrence_examples",
+        "applications_summary",
+        "provider_concentration",
+        "providers_summary",
+        "country_total",
+        "countries_summary",
+        "country_map_points",
     }
     assert required <= set(report.keys())
 
@@ -576,10 +583,10 @@ def test_build_report_data_returns_all_required_keys() -> None:
 def test_build_report_data_history_days_reflects_max_bitmask_length() -> None:
     """Derive history_days from the highest bit_length across all categories."""
     insights = {
-        "applications": {"App": {"m": (1 << 20) - 1}},   # bit_length=20
-        "providers":    {"P1":  {"m": (1 << 30) - 1}},   # bit_length=30
-        "countries":    {},
-        "ports":        {"443": {"m": (1 << 15) - 1}},   # bit_length=15
+        "applications": {"App": {"m": (1 << 20) - 1}},  # bit_length=20
+        "providers": {"P1": {"m": (1 << 30) - 1}},  # bit_length=30
+        "countries": {},
+        "ports": {"443": {"m": (1 << 15) - 1}},  # bit_length=15
     }
     report = build_report_data(insights)
     assert report["history_days"] == 30
@@ -589,8 +596,8 @@ def test_build_report_data_application_total_matches_sum_of_counts() -> None:
     """Verify application_total equals the sum of all recurrence bucket counts."""
     insights = {
         "applications": {
-            "App1": {"m": (1 << 25) - 1},   # Stable
-            "App2": {"m": 1},               # Seen once
+            "App1": {"m": (1 << 25) - 1},  # Stable
+            "App2": {"m": 1},  # Seen once
         },
         "countries": {},
     }

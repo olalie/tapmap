@@ -178,7 +178,8 @@ def render_help() -> list[Any]:
         ),
         html.H2("Menu"),
         html.P(
-            "The menu is organized into the expandable sections INSIGHTS, NETWORK, TOOLS, and INFO."
+            "The menu is organized into the expandable sections INSIGHTS, NETWORK, TOOLS, and "
+            "INFO, followed by Technical details (T) and Exit (X)."
         ),
         html.Table(
             className="mx-table mx-kv",
@@ -198,8 +199,7 @@ def render_help() -> list[Any]:
                             [
                                 html.Td("NETWORK"),
                                 html.Td(
-                                    "Unmapped public services, LAN/LOCAL services, open ports, "
-                                    "and the Technical details option."
+                                    "Unmapped public services, LAN/LOCAL services, and open ports."
                                 ),
                             ]
                         ),
@@ -295,13 +295,6 @@ def render_help() -> list[Any]:
                         ),
                         html.Tr(
                             [
-                                html.Td("T"),
-                                html.Td("Toggle Technical details"),
-                                html.Td("Option"),
-                            ]
-                        ),
-                        html.Tr(
-                            [
                                 html.Td("G"),
                                 html.Td("Open GeoIP Database Management"),
                                 html.Td("Window"),
@@ -319,6 +312,13 @@ def render_help() -> list[Any]:
                         html.Tr([html.Td("H"), html.Td("Help"), html.Td("Window")]),
                         html.Tr([html.Td("A"), html.Td("About"), html.Td("Window")]),
                         html.Tr([html.Td("Z"), html.Td("Fit mapped connections"), html.Td("Map")]),
+                        html.Tr(
+                            [
+                                html.Td("T"),
+                                html.Td("Toggle Technical details"),
+                                html.Td("Option"),
+                            ]
+                        ),
                         html.Tr([html.Td("X"), html.Td("Exit"), html.Td("Exit")]),
                         html.Tr([html.Td("ESC"), html.Td("Close window"), html.Td("Window")]),
                     ]
@@ -355,12 +355,20 @@ def render_help() -> list[Any]:
         ),
         html.P(
             [
-                "Enable ",
-                html.B("Technical details"),
-                " in the NETWORK section of the menu to display executable paths, "
-                "processes, PIDs, signatures, and other technical information.",
+                html.B("Technical details (T)"),
+                " switches between simplified and technical views in map tooltips, "
+                "map detail windows, and Unmapped public services.",
             ]
         ),
+        html.P(
+            "Press T to switch views. If a tooltip is already visible, move the pointer away "
+            "from the marker and hover over it again to see the change."
+        ),
+        html.P(
+            "If a detail window or Unmapped public services is already open, close and "
+            "reopen it to see the change."
+        ),
+        html.P("LAN/LOCAL services and Open ports are unaffected by this setting."),
         html.P(
             "When process information is available, TapMap identifies the process handling "
             "the connection. Process information depends on TapMap's privileges. If an "
@@ -512,7 +520,8 @@ def render_help() -> list[Any]:
             "Otherwise, it shows one row per application with its number of services."
         ),
         html.P(
-            "In narrow windows, some fields may be truncated. Hover a cell to see the full value."
+            "In narrow windows, some column headings and fields may be truncated. "
+            "Hover over a column heading or cell to see its full text."
         ),
         html.H2("Established LAN/LOCAL services"),
         html.P(
@@ -536,10 +545,59 @@ def render_help() -> list[Any]:
             "UDP bound means a local process can receive datagrams on that port."
         ),
         html.P("This is a local view only. Services on the other side are not shown."),
-        html.P(
-            "Scope in this window describes how the local process is bound: "
-            "loopback only, LAN only, or all interfaces."
+        html.P("Bind scope describes the local address a socket is bound to."),
+        html.Table(
+            className="mx-table mx-kv",
+            children=[
+                html.Tbody(
+                    [
+                        html.Tr(
+                            [
+                                html.Td("ALL"),
+                                html.Td(
+                                    "All local addresses for the address family (0.0.0.0 for "
+                                    "IPv4, :: for IPv6). No single local IP address applies."
+                                ),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("PUBLIC"),
+                                html.Td("A specific public IP address on this computer."),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("LAN"),
+                                html.Td("A specific private or link-local IP address."),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("LOCAL"),
+                                html.Td("A loopback address, accessible only from this computer."),
+                            ]
+                        ),
+                        html.Tr(
+                            [
+                                html.Td("UNKNOWN"),
+                                html.Td("The local address is missing or cannot be identified."),
+                            ]
+                        ),
+                    ]
+                ),
+            ],
         ),
+        html.P(
+            "Bind scope does not determine whether a service can be reached from another "
+            "device or from the internet. Firewall rules, routing, and network configuration "
+            "affect reachability. TapMap does not test reachability or inspect firewall rules."
+        ),
+        html.P(
+            "Depending on the system and socket configuration, an IPv6 socket bound to :: "
+            "may also accept IPv4 traffic."
+        ),
+        html.P("Hover over a truncated column heading or cell to see its full text."),
         html.P("System processes are hidden by default. Use the toggle to include them."),
         html.H2("Status line"),
         html.P("Short status messages may appear after commands such as Clear cache."),
@@ -695,6 +753,13 @@ def render_help() -> list[Any]:
         html.P(
             "Keep the databases up to date. Use the Update databases button regularly, "
             "for example once a month."
+        ),
+        html.P(
+            "When a database in use is more than 30 days old, a yellow warning icon appears "
+            "before the GeoIP attribution in the status line, and GeoIP Database Management "
+            "shows the same warning. Click the icon to open GeoIP Database Management. The "
+            "age is read from the local databases; TapMap does not check for available "
+            "updates until you click Update databases."
         ),
         html.H2("Network and location notes"),
         html.P(

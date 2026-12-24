@@ -13,6 +13,8 @@ from typing import Any
 
 from dash import dcc, html
 
+from tapmap.state.geodb_age import GEODB_AGE_WARNING
+
 from .about_view import render_about
 from .formatting import (
     port_from_local,
@@ -220,10 +222,12 @@ class ModalTextBuilder:
         pid = safe_int(row.get("pid"))
 
         scope_order = {
-            "PUBLIC": 0,
-            "LAN": 1,
-            "LOCAL": 2,
-        }.get(bind_scope, 3)
+            "ALL": 0,
+            "PUBLIC": 1,
+            "LAN": 2,
+            "LOCAL": 3,
+            "UNKNOWN": 4,
+        }.get(bind_scope, 5)
 
         proto_order = 0 if proto == "TCP" else 1
 
@@ -321,13 +325,13 @@ class ModalTextBuilder:
             )
 
         columns = [
-            ColumnSpec("Bind scope", "8.0%"),
-            ColumnSpec("Proto", "8.0%"),
-            ColumnSpec("Port", "8.0%"),
-            ColumnSpec("Local IP", "24.0%"),
-            ColumnSpec("Port service", "20.0%"),
-            ColumnSpec("PID", "8.0%"),
-            ColumnSpec("Process", "24.0%"),
+            ColumnSpec("Bind scope", "13%"),
+            ColumnSpec("Proto", "8%"),
+            ColumnSpec("Port", "7%"),
+            ColumnSpec("Local IP", "24%"),
+            ColumnSpec("Port service", "16%"),
+            ColumnSpec("PID", "8%"),
+            ColumnSpec("Process", "24%"),
         ]
 
         table = build_table(
@@ -634,287 +638,177 @@ class ModalTextBuilder:
         running_action: str | None = None,
         modal_opened_at: str | None = None,
     ) -> list[Any]:
-            """Render the GeoDB management modal."""
-            provider = runtime_provider
-            no_provider = provider == "none"
-            # After a failed reload or manual file changes.
-            is_provider_mismatch = provider != (safe_str(status.get("provider")) or "none")
+        """Render the GeoDB management modal.
 
+        With an active provider, include the database age warning below the heading.
+        The stylesheet shows it only while the status bar shows the age warning button.
+        """
+        provider = runtime_provider
+        no_provider = provider == "none"
+        # After a failed reload or manual file changes.
+        is_provider_mismatch = provider != (safe_str(status.get("provider")) or "none")
 
-            response = {}
+        response = {}
 
-            if isinstance(geodb_event, dict):
-                response = geodb_event.get("response", {})
+        if isinstance(geodb_event, dict):
+            response = geodb_event.get("response", {})
 
-            checked_at = str(response.get("checked_at") or "")
+        checked_at = str(response.get("checked_at") or "")
 
-            show_event = False
+        show_event = False
 
-            if checked_at and modal_opened_at:
-                show_event = (
-                    datetime.fromisoformat(checked_at)
-                    >= datetime.fromisoformat(modal_opened_at)
-                )
-
-            geodb_message = ""
-            geodb_error = ""
-            status_text = ""
-
-            if show_event:
-                geodb_message = str(response.get("message") or "")
-                geodb_error = str(response.get("error") or "")
-
-                if geodb_error:
-                    status_text = f"Error: {geodb_message}"
-                elif geodb_message:
-                    status_text = geodb_message
-
-            progress_text = {
-                action: self._geodb_progress_text(action, has_provider=not no_provider)
-                for action in GEODB_PROGRESS_TEXT
-            }
-            is_running = running_action is not None
-            is_load_failed = False
-            if is_running:
-                status_text = progress_text[running_action]
-            elif is_provider_mismatch and not status_text:
-                status_text = "Databases could not be loaded. Recheck databases."
-                is_load_failed = True
-
-            is_dbip_install_failed = (
-                bool(geodb_error) and geodb_event.get("action") == "install_dbip"
-            )
-            status_class = "mx-status__value"
-            if is_running:
-                # Same class assets/geodb.js sets on click; keeps the spinner across re-renders.
-                status_class += " geodb-running"
-            elif geodb_error or is_load_failed:
-                status_class += " mx-status__value--error"
-            maxmind_credentials = self._maxmind_credentials(
-                is_docker=is_docker,
-                has_stored_credentials=has_maxmind_credentials,
-                is_open=geodb_error == "credentials_invalid",
-                apply_text=(
-                    "Click Update databases to apply new credentials."
-                    if provider == "maxmind"
-                    else None
-                ),
-            )
-            status_line = html.Div(
-                status_text,
-                id="geodb-status-text",
-                key=checked_at,
-                className=status_class,
-            )
-            if no_provider and running_action == "install_dbip":
-                return [self._h1("GeoIP Database Management"), status_line]
-            if no_provider:
-                return [
-                    self._h1("GeoIP Database Management"),
-                    html.P(
-                        "GeoIP databases are required for meaningful functionality. "
-                        "Install a supported GeoIP database pair:"
-                    ),
-                    html.Div(
-                        className="mx-geodb-choices",
-                        children=[
-                            self._geodb_card(
-                                "DB-IP Lite",
-                                [
-                                    html.P(DBIP_ACCOUNT_TEXT),
-                                    self._geodb_action(
-                                        (
-                                            "Retry installation"
-                                            if is_dbip_install_failed
-                                            else "Install DB-IP Lite"
-                                        ),
-                                        "btn_install_dbip",
-                                        is_disabled=is_running,
-                                        progress_text=progress_text["install_dbip"],
-                                    ),
-                                ],
-                            ),
-                            self._geodb_card(
-                                "MaxMind GeoLite2",
-                                [
-                                    html.P(MAXMIND_ACCOUNT_TEXT),
-                                    *maxmind_credentials,
-                                    self._geodb_action(
-                                        "Install MaxMind GeoLite2",
-                                        "btn_install_maxmind",
-                                        is_disabled=is_running,
-                                        progress_text=progress_text["install_maxmind"],
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                    status_line,
-                    html.Div(
-                        className="mx-manual-install",
-                        children=[
-                            html.H3(
-                                "Alternative: Manual installation",
-                                className="mx-section-title",
-                            ),
-                            html.Ol([
-                                html.Li("Open the data folder."),
-                                html.Li("Copy the City and ASN MMDB database files "
-                                        "into the folder."),
-                                html.Li("Recheck databases to detect them."),
-                            ]),
-                            html.Div(
-                                className="mx-path-row",
-                                children=[
-                                    html.Pre(
-                                        geo_data_dir,
-                                        className="mx-path-box",
-                                    ),
-                                    html.Div(
-                                        className="mx-manual-actions",
-                                        children=[
-                                            *(
-                                                []
-                                                if is_docker
-                                                else [
-                                                    html.Button(
-                                                        "Open data folder",
-                                                        id="btn_open_data",
-                                                        n_clicks=0,
-                                                        className=(
-                                                            "mx-btn mx-btn--primary mx-btn--nowrap "
-                                                            "mx-manual-btn"
-                                                        ),
-                                                        type="button",
-                                                    ),
-                                                ]
-                                            ),
-                                            html.Button(
-                                                "Recheck databases",
-                                                id="btn_check_databases",
-                                                disabled=is_running,
-                                                **{"data-progress": progress_text["recheck"]},
-                                                n_clicks=0,
-                                                className=(
-                                                    "mx-btn mx-btn--primary mx-btn--nowrap "
-                                                    "mx-manual-btn"
-                                                ),
-                                                type="button",
-                                            ),
-                                        ],
-                                    ),
-                                ],
-                            ),
-                            *(
-                                [
-                                    html.P(
-                                        "Running in Docker. Ensure the supported .mmdb files "
-                                        "are in the host folder mounted to this path.",
-                                        className="mx-note",
-                                    )
-                                ]
-                                if is_docker
-                                else []
-                            ),
-                        ],
-                    ),
-                ]
-            
-            local_date = (
-                "unknown" if is_provider_mismatch else safe_str(status.get("local_display_date"))
-            )
-            update_button = self._geodb_action(
-                "Update databases",
-                "btn_update_databases",
-                # Update acts on the disk pair, not the displayed provider.
-                is_disabled=is_running or is_provider_mismatch,
-                progress_text=progress_text["update"],
+        if checked_at and modal_opened_at:
+            show_event = datetime.fromisoformat(checked_at) >= datetime.fromisoformat(
+                modal_opened_at
             )
 
-            if provider == "dbip":
-                active_card = self._geodb_card(
-                    "DB-IP Lite",
-                    [html.P(f"Local version/date: {local_date}"), update_button],
-                    is_active=True,
-                )
-                switch_card = self._geodb_card(
-                    "MaxMind GeoLite2",
-                    [
-                        html.P(MAXMIND_ACCOUNT_TEXT),
-                        *maxmind_credentials,
-                        self._geodb_action(
-                            "Switch to MaxMind GeoLite2",
-                            "btn_install_maxmind",
-                            is_disabled=is_running,
-                            progress_text=progress_text["install_maxmind"],
-                        ),
-                    ],
-                )
-            else:
-                active_card = self._geodb_card(
-                    "MaxMind GeoLite2",
-                    [
-                        html.P(f"Local version/date: {local_date}"),
-                        *maxmind_credentials,
-                        update_button,
-                    ],
-                    is_active=True,
-                )
-                switch_card = self._geodb_card(
-                    "DB-IP Lite",
-                    [
-                        html.P(DBIP_ACCOUNT_TEXT),
-                        self._geodb_action(
-                            "Switch to DB-IP Lite",
-                            "btn_install_dbip",
-                            is_disabled=is_running,
-                            progress_text=progress_text["install_dbip"],
-                        ),
-                    ],
-                )
+        geodb_message = ""
+        geodb_error = ""
+        status_text = ""
 
+        if show_event:
+            geodb_message = str(response.get("message") or "")
+            geodb_error = str(response.get("error") or "")
+
+            if geodb_error:
+                status_text = f"Error: {geodb_message}"
+            elif geodb_message:
+                status_text = geodb_message
+
+        progress_text = {
+            action: self._geodb_progress_text(action, has_provider=not no_provider)
+            for action in GEODB_PROGRESS_TEXT
+        }
+        is_running = running_action is not None
+        is_load_failed = False
+        if is_running:
+            status_text = progress_text[running_action]
+        elif is_provider_mismatch and not status_text:
+            status_text = "Databases could not be loaded. Recheck databases."
+            is_load_failed = True
+
+        is_dbip_install_failed = bool(geodb_error) and geodb_event.get("action") == "install_dbip"
+        status_class = "mx-status__value"
+        if is_running:
+            # Same class assets/geodb.js sets on click; keeps the spinner across re-renders.
+            status_class += " geodb-running"
+        elif geodb_error or is_load_failed:
+            status_class += " mx-status__value--error"
+        maxmind_credentials = self._maxmind_credentials(
+            is_docker=is_docker,
+            has_stored_credentials=has_maxmind_credentials,
+            is_open=geodb_error == "credentials_invalid",
+            apply_text=(
+                "Click Update databases to apply new credentials."
+                if provider == "maxmind"
+                else None
+            ),
+        )
+        status_line = html.Div(
+            status_text,
+            id="geodb-status-text",
+            key=checked_at,
+            className=status_class,
+        )
+        if no_provider and running_action == "install_dbip":
+            return [self._h1("GeoIP Database Management"), status_line]
+        if no_provider:
             return [
                 self._h1("GeoIP Database Management"),
-                html.Div(className="mx-geodb-choices", children=[active_card, switch_card]),
+                html.P(
+                    "GeoIP databases are required for meaningful functionality. "
+                    "Install a supported GeoIP database pair:"
+                ),
+                html.Div(
+                    className="mx-geodb-choices",
+                    children=[
+                        self._geodb_card(
+                            "DB-IP Lite",
+                            [
+                                html.P(DBIP_ACCOUNT_TEXT),
+                                self._geodb_action(
+                                    (
+                                        "Retry installation"
+                                        if is_dbip_install_failed
+                                        else "Install DB-IP Lite"
+                                    ),
+                                    "btn_install_dbip",
+                                    is_disabled=is_running,
+                                    progress_text=progress_text["install_dbip"],
+                                ),
+                            ],
+                        ),
+                        self._geodb_card(
+                            "MaxMind GeoLite2",
+                            [
+                                html.P(MAXMIND_ACCOUNT_TEXT),
+                                *maxmind_credentials,
+                                self._geodb_action(
+                                    "Install MaxMind GeoLite2",
+                                    "btn_install_maxmind",
+                                    is_disabled=is_running,
+                                    progress_text=progress_text["install_maxmind"],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
                 status_line,
                 html.Div(
                     className="mx-manual-install",
                     children=[
                         html.H3(
-                            "Database folder",
+                            "Alternative: Manual installation",
                             className="mx-section-title",
                         ),
-                         html.Pre(
-                            geo_data_dir,
-                            className="mx-path-box",
+                        html.Ol(
+                            [
+                                html.Li("Open the data folder."),
+                                html.Li(
+                                    "Copy the City and ASN MMDB database files into the folder."
+                                ),
+                                html.Li("Recheck databases to detect them."),
+                            ]
                         ),
                         html.Div(
-                            className="mx-manual-actions",
+                            className="mx-path-row",
                             children=[
-                                *(
-                                    []
-                                    if is_docker
-                                    else [
+                                html.Pre(
+                                    geo_data_dir,
+                                    className="mx-path-box",
+                                ),
+                                html.Div(
+                                    className="mx-manual-actions",
+                                    children=[
+                                        *(
+                                            []
+                                            if is_docker
+                                            else [
+                                                html.Button(
+                                                    "Open data folder",
+                                                    id="btn_open_data",
+                                                    n_clicks=0,
+                                                    className=(
+                                                        "mx-btn mx-btn--primary mx-btn--nowrap "
+                                                        "mx-manual-btn"
+                                                    ),
+                                                    type="button",
+                                                ),
+                                            ]
+                                        ),
                                         html.Button(
-                                              "Open data folder",
-                                            id="btn_open_data",
+                                            "Recheck databases",
+                                            id="btn_check_databases",
+                                            disabled=is_running,
+                                            **{"data-progress": progress_text["recheck"]},
                                             n_clicks=0,
                                             className=(
                                                 "mx-btn mx-btn--primary mx-btn--nowrap "
                                                 "mx-manual-btn"
                                             ),
                                             type="button",
-                                        )
-                                    ]
-                                ),
-                                html.Button(
-                                    "Recheck databases",
-                                    id="btn_check_databases",
-                                    disabled=is_running,
-                                    **{"data-progress": progress_text["recheck"]},
-                                    n_clicks=0,
-                                    className="mx-btn mx-btn--primary mx-btn--nowrap mx-manual-btn",
-                                    type="button",
+                                        ),
+                                    ],
                                 ),
                             ],
                         ),
@@ -932,6 +826,121 @@ class ModalTextBuilder:
                     ],
                 ),
             ]
+
+        local_date = (
+            "unknown" if is_provider_mismatch else safe_str(status.get("local_display_date"))
+        )
+        update_button = self._geodb_action(
+            "Update databases",
+            "btn_update_databases",
+            # Update acts on the disk pair, not the displayed provider.
+            is_disabled=is_running or is_provider_mismatch,
+            progress_text=progress_text["update"],
+        )
+
+        if provider == "dbip":
+            active_card = self._geodb_card(
+                "DB-IP Lite",
+                [html.P(f"Local version/date: {local_date}"), update_button],
+                is_active=True,
+            )
+            switch_card = self._geodb_card(
+                "MaxMind GeoLite2",
+                [
+                    html.P(MAXMIND_ACCOUNT_TEXT),
+                    *maxmind_credentials,
+                    self._geodb_action(
+                        "Switch to MaxMind GeoLite2",
+                        "btn_install_maxmind",
+                        is_disabled=is_running,
+                        progress_text=progress_text["install_maxmind"],
+                    ),
+                ],
+            )
+        else:
+            active_card = self._geodb_card(
+                "MaxMind GeoLite2",
+                [
+                    html.P(f"Local version/date: {local_date}"),
+                    *maxmind_credentials,
+                    update_button,
+                ],
+                is_active=True,
+            )
+            switch_card = self._geodb_card(
+                "DB-IP Lite",
+                [
+                    html.P(DBIP_ACCOUNT_TEXT),
+                    self._geodb_action(
+                        "Switch to DB-IP Lite",
+                        "btn_install_dbip",
+                        is_disabled=is_running,
+                        progress_text=progress_text["install_dbip"],
+                    ),
+                ],
+            )
+
+        age_warning = html.P(GEODB_AGE_WARNING, className="mx-geodb-age-warning")
+
+        return [
+            self._h1("GeoIP Database Management"),
+            age_warning,
+            html.Div(className="mx-geodb-choices", children=[active_card, switch_card]),
+            status_line,
+            html.Div(
+                className="mx-manual-install",
+                children=[
+                    html.H3(
+                        "Database folder",
+                        className="mx-section-title",
+                    ),
+                    html.Pre(
+                        geo_data_dir,
+                        className="mx-path-box",
+                    ),
+                    html.Div(
+                        className="mx-manual-actions",
+                        children=[
+                            *(
+                                []
+                                if is_docker
+                                else [
+                                    html.Button(
+                                        "Open data folder",
+                                        id="btn_open_data",
+                                        n_clicks=0,
+                                        className=(
+                                            "mx-btn mx-btn--primary mx-btn--nowrap mx-manual-btn"
+                                        ),
+                                        type="button",
+                                    )
+                                ]
+                            ),
+                            html.Button(
+                                "Recheck databases",
+                                id="btn_check_databases",
+                                disabled=is_running,
+                                **{"data-progress": progress_text["recheck"]},
+                                n_clicks=0,
+                                className="mx-btn mx-btn--primary mx-btn--nowrap mx-manual-btn",
+                                type="button",
+                            ),
+                        ],
+                    ),
+                    *(
+                        [
+                            html.P(
+                                "Running in Docker. Ensure the supported .mmdb files "
+                                "are in the host folder mounted to this path.",
+                                className="mx-note",
+                            )
+                        ]
+                        if is_docker
+                        else []
+                    ),
+                ],
+            ),
+        ]
 
     @staticmethod
     def first_idx(customdata: Any) -> int | None:

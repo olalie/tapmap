@@ -15,6 +15,7 @@ ACTION_REBUILD_VIEW = "rebuild_view"
 ACTION_ZOOM_CONNECTIONS = "zoom_connections"
 ACTION_NONE = "none"
 
+
 @dataclass(frozen=True)
 class PollDecision:
     """Describe which poll action to execute."""

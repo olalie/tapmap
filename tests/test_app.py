@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
+import time
 from collections.abc import Iterator
 from contextvars import copy_context
 from dataclasses import replace
@@ -68,6 +70,7 @@ def _runtime_ctx(tmp_path: Path) -> RuntimeContext:
 def _bare_app() -> TapMap:
     """Return a TapMap instance with only the attributes needed for method-level tests."""
     app = object.__new__(TapMap)
+    app.logger = logging.getLogger(app_module.__name__)
     app.connection_state = ConnectionState()
     app.unmapped_state = UnmappedState()
     app.significant_connections = SignificantConnections([])
@@ -145,6 +148,102 @@ def test_handle_clear_cache_clears_both_connection_and_unmapped_state() -> None:
     assert counts == {"sock": 0, "serv": 0, "map": 0, "unm": 0, "loc": 0}
 
 
+# Browser launch
+
+_BROWSER_URL = "http://127.0.0.1:8050/"
+
+
+def _browser_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the messages of captured browser launch warnings."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.getMessage().startswith("Unable to open the browser")
+    ]
+
+
+def test_open_browser_immediately_success_logs_no_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Open the URL in a new tab without logging a warning when the launch succeeds."""
+    app = _bare_app()
+    calls: list[tuple[str, int]] = []
+
+    def _fake_open(url: str, new: int = 0) -> bool:
+        """Record the call and report a successful launch."""
+        calls.append((url, new))
+        return True
+
+    monkeypatch.setattr(app_module.webbrowser, "open", _fake_open)
+
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        app._open_browser_immediately(_BROWSER_URL)
+
+    assert calls == [(_BROWSER_URL, 2)]
+    assert _browser_warnings(caplog) == []
+
+
+def test_open_browser_immediately_logs_one_warning_when_no_browser_launches(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Log one warning with the URL when webbrowser.open() returns False."""
+    app = _bare_app()
+    monkeypatch.setattr(app_module.webbrowser, "open", lambda url, new=0: False)
+
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        app._open_browser_immediately(_BROWSER_URL)
+
+    assert _browser_warnings(caplog) == [
+        f"Unable to open the browser at {_BROWSER_URL}: no browser could be launched."
+    ]
+
+
+def test_open_browser_immediately_logs_one_warning_and_does_not_raise_on_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Log one warning with the URL and reason when webbrowser.open() raises."""
+    app = _bare_app()
+
+    def _raise(url: str, new: int = 0) -> bool:
+        """Simulate a failing browser launcher."""
+        raise OSError("launcher failed")
+
+    monkeypatch.setattr(app_module.webbrowser, "open", _raise)
+
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        app._open_browser_immediately(_BROWSER_URL)
+
+    assert _browser_warnings(caplog) == [
+        f"Unable to open the browser at {_BROWSER_URL}. Reason: launcher failed"
+    ]
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_open_browser_schedules_shared_launch_on_daemon_timer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Schedule the launch on a started daemon timer that reports failures."""
+    app = _bare_app()
+    started_timers: list[threading.Timer] = []
+    monkeypatch.setattr(threading.Timer, "start", lambda timer: started_timers.append(timer))
+    monkeypatch.setattr(app_module.webbrowser, "open", lambda url, new=0: False)
+
+    app._open_browser(_BROWSER_URL)
+
+    [timer] = started_timers
+    assert timer.interval == 0.8
+    assert timer.daemon
+
+    # Timer.run() waits for the interval; call the scheduled function directly.
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        timer.function(*timer.args)
+
+    assert _browser_warnings(caplog) == [
+        f"Unable to open the browser at {_BROWSER_URL}: no browser could be launched."
+    ]
+
+
 # --- Deferred AppInfo verification ---
 
 
@@ -211,8 +310,9 @@ def test_refresh_pending_app_verifications_updates_all_three_states() -> None:
     assert significant_event["reasons"] == ["new_app"]
 
 
-def test_refresh_pending_app_verifications_queries_significant_connections_only_pending_exe(
-) -> None:
+def test_refresh_pending_app_verifications_queries_significant_connections_only_pending_exe() -> (
+    None
+):
     """Verify backfill after an executable has left the live connection states."""
     app = _bare_app()
     app.significant_connections.add(_pending_significant_event(exe="/opt/gone.exe"))
@@ -996,9 +1096,7 @@ def test_render_modal_shows_unavailable_message_when_significant_connection_is_g
     )
 
     assert body_class == "modal-body"
-    assert any(
-        isinstance(c, html.Pre) and "no longer available" in c.children for c in children
-    )
+    assert any(isinstance(c, html.Pre) and "no longer available" in c.children for c in children)
 
 
 def _render_insights_entry(app: TapMap, category: str, value: str) -> list:
@@ -1069,9 +1167,7 @@ def test_render_modal_shows_unavailable_message_when_insights_entry_is_gone() ->
 
     children = _render_insights_entry(app, "applications", "Firefox")
 
-    assert any(
-        isinstance(c, html.Pre) and "no longer available" in c.children for c in children
-    )
+    assert any(isinstance(c, html.Pre) and "no longer available" in c.children for c in children)
 
 
 def _kv_value(children: list, label: str) -> str | None:
@@ -1096,9 +1192,7 @@ def test_render_modal_menu_about_reflects_the_live_notifications_toggle(tmp_path
         modal_state = {"screen": "menu_about", "t": "2026-01-01T00:00:00", "payload": {}}
         snapshot = {"runtime_info": {"desktop_notifications_available": True}}
 
-        enabled_children, _ = app._render_modal(
-            modal_state, snapshot, None, "", None, False, True
-        )
+        enabled_children, _ = app._render_modal(modal_state, snapshot, None, "", None, False, True)
         disabled_children, _ = app._render_modal(
             modal_state, snapshot, None, "", None, False, False
         )
@@ -1125,6 +1219,8 @@ _ACTIVE_MAXMIND_STATUS: dict[str, object] = {
     "error": None,
     "checked_at": "2026-01-01T00:00:00",
 }
+
+_DAY_S = 24 * 60 * 60
 
 
 def _walk_components(node: object) -> Iterator[Any]:
@@ -1533,10 +1629,21 @@ def test_zoom_connections_still_clears_selected_country(tmp_path: Path) -> None:
         app.close()
 
 
-def _run_status_bar(app: TapMap, status_flash: dict[str, Any] | None = None) -> list[Any]:
-    """Run the status bar callback for a flash change and return its children."""
+def _run_status_bar(
+    app: TapMap, status_flash: dict[str, Any] | None = None
+) -> tuple[str, bool, Any]:
+    """Run the status bar callback for a flash change.
+
+    Return the status text, the age warning hidden state, and the attribution content.
+    """
     spec = _callback_by_outputs_and_input(
-        app, {("status_bar", "children")}, ("status_flash", "data")
+        app,
+        {
+            ("status_text", "children"),
+            ("btn_geodb_age_warning", "hidden"),
+            ("status_geo_attribution", "children"),
+        },
+        ("status_flash", "data"),
     )
     counts = {"sock": 0, "serv": 0, "map": 0, "unm": 0, "loc": 0}
     triggered = {"prop_id": "status_flash.data", "value": status_flash}
@@ -1557,14 +1664,14 @@ def test_status_bar_shows_the_attribution_of_the_open_provider(
     """Show the open provider's attribution and link, or the hint without a provider."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        app.model.geoinfo = MagicMock(provider=provider)
+        app.model.geoinfo = MagicMock(provider=provider, oldest_build_epoch=None)
 
-        _text, geo = _run_status_bar(app)
+        _text, _is_warning_hidden, attribution = _run_status_bar(app)
 
         if expected_link is None:
-            assert geo.children == "No GeoIP database \u2013 press G"
+            assert attribution == "No GeoIP database \u2013 press G"
         else:
-            prefix, link = geo.children
+            prefix, link = attribution
             assert prefix == "IP Geolocation by "
             assert (link.children, link.href) == expected_link
     finally:
@@ -1577,15 +1684,148 @@ def test_status_bar_attribution_follows_the_provider_and_stays_during_a_flash(
     """Keep the attribution beside a flash message and switch it with the open provider."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
-        app.model.geoinfo = MagicMock(provider="dbip")
-        text, geo = _run_status_bar(app, {"message": "Clearing cache..."})
-        assert text.children == "Clearing cache..."
-        assert geo.children[1].children == "DB-IP"
+        app.model.geoinfo = MagicMock(provider="dbip", oldest_build_epoch=None)
+        text, _is_warning_hidden, attribution = _run_status_bar(
+            app, {"message": "Clearing cache..."}
+        )
+        assert text == "Clearing cache..."
+        assert attribution[1].children == "DB-IP"
 
+        app.model.geoinfo = MagicMock(provider="maxmind", oldest_build_epoch=None)
+        _text, _is_warning_hidden, attribution = _run_status_bar(app)
+
+        assert attribution[1].children == "MaxMind"
+    finally:
+        app.close()
+
+
+_GEODB_AGE_WARNING = "GeoIP databases are more than 30 days old."
+
+
+def test_layout_places_a_hidden_age_warning_button_before_the_attribution(
+    tmp_path: Path,
+) -> None:
+    """Keep the accessible warning button in the layout, hidden, directly before the attribution."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        status_bar = _find_by_id(app.app.layout(), "status_bar")
+
+        status_text, geo = status_bar.children
+        warning, attribution = geo.children
+        assert status_text.id == "status_text"
+        assert geo.className == "status-bar__geo"
+        assert attribution.id == "status_geo_attribution"
+        assert isinstance(warning, html.Button)
+        assert warning.id == "btn_geodb_age_warning"
+        assert warning.hidden is True
+        assert warning.title == _GEODB_AGE_WARNING
+        assert getattr(warning, "aria-label") == (
+            f"{_GEODB_AGE_WARNING} Open GeoIP Database Management."
+        )
+    finally:
+        app.close()
+
+
+def _fake_reader(build_epoch: int) -> SimpleNamespace:
+    """Return a MaxMind reader stand-in with the given metadata build epoch."""
+    return SimpleNamespace(
+        metadata=lambda: SimpleNamespace(build_epoch=build_epoch),
+        get=lambda _ip: None,
+        close=lambda: None,
+    )
+
+
+def test_geodb_age_warning_follows_the_open_pair(monkeypatch, tmp_path: Path) -> None:
+    """Show the status bar warning only while an outdated pair is open; keep text and link."""
+    now_s = int(time.time())
+    old_dbip, fresh_maxmind = _pair(tmp_path, "dbip"), _pair(tmp_path, "maxmind")
+    readers = {
+        old_dbip.city_db: _fake_reader(now_s - 31 * _DAY_S),
+        old_dbip.asn_db: _fake_reader(now_s),
+        fresh_maxmind.city_db: _fake_reader(now_s),
+        fresh_maxmind.asn_db: _fake_reader(now_s),
+    }
+    monkeypatch.setattr("tapmap.model.geoinfo.maxminddb.open_database", readers.__getitem__)
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app._activate_geodb_pair(old_dbip)
+        text, is_warning_hidden, attribution = _run_status_bar(
+            app, {"message": "Clearing cache..."}
+        )
+        assert is_warning_hidden is False
+        assert text == "Clearing cache..."
+        assert attribution[1].children == "DB-IP"
+
+        app._activate_geodb_pair(fresh_maxmind)
+        assert _run_status_bar(app)[1] is True
+
+        app.model.geoinfo.close()
+        _text, is_warning_hidden, attribution = _run_status_bar(app)
+        assert is_warning_hidden is True
+        assert attribution == "No GeoIP database \N{EN DASH} press G"
+    finally:
+        app.close()
+
+
+def test_geodb_modal_keeps_the_age_warning_apart_from_a_failed_operation(
+    tmp_path: Path,
+) -> None:
+    """Place the warning below the heading and before the cards, separate from an error."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        app.geodb.local_status = MagicMock(return_value=_ACTIVE_MAXMIND_STATUS)
         app.model.geoinfo = MagicMock(provider="maxmind")
-        _text, geo = _run_status_bar(app)
+        modal_state = {"screen": app.SCR_GEODB_MANAGEMENT, "t": "2026-01-01T00:00:00"}
+        failure = {
+            "action": "update",
+            "response": {
+                **_ACTIVE_MAXMIND_STATUS,
+                "message": "Unable to check for database updates",
+                "error": "remote_check_failed",
+                "checked_at": "2026-01-01T00:00:05",
+            },
+        }
 
-        assert geo.children[1].children == "MaxMind"
+        children = app._render_geodb_status(_geodb_state(failure), modal_state)
+
+        heading, warning, cards = children[:3]
+        assert heading.children == "GeoIP Database Management"
+        assert (warning.children, warning.className) == (
+            _GEODB_AGE_WARNING,
+            "mx-geodb-age-warning",
+        )
+        assert cards.className == "mx-geodb-choices"
+        status = _find_by_id(children, "geodb-status-text")
+        assert status.children == "Error: Unable to check for database updates"
+    finally:
+        app.close()
+
+
+def test_stylesheet_shows_the_modal_age_warning_only_with_the_status_bar_button() -> None:
+    """Keep the modal warning hidden unless the status bar warning button is visible."""
+    css = (Path(app_module.__file__).parent / "assets" / "styles.css").read_text(encoding="utf-8")
+    shown = r"\.app:has\(#btn_geodb_age_warning:not\(\[hidden\]\)\)\s+\.mx-geodb-age-warning"
+
+    assert re.search(shown + r"\s*\{[^}]*display:\s*block", css)
+    assert re.search(r"^\.mx-geodb-age-warning\s*\{[^}]*display:\s*none", css, re.MULTILINE)
+
+
+def test_age_warning_click_opens_geodb_management(tmp_path: Path) -> None:
+    """Open GeoIP Database Management when the status bar warning button is clicked."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        spec = _callback_by_outputs_and_input(
+            app, {("modal_state", "data")}, ("btn_geodb_age_warning", "n_clicks")
+        )
+        # Every other input and state is None; the warning route does not read them.
+        values = {"btn_geodb_age_warning": 1}
+        args = [values.get(item["id"]) for item in [*spec["inputs"], *spec["state"]]]
+        triggered = {"prop_id": "btn_geodb_age_warning.n_clicks", "value": 1}
+
+        opened = _run_callback(spec, triggered, *args)
+
+        assert opened["screen"] == app.SCR_GEODB_MANAGEMENT
+        assert opened["payload"] == {}
     finally:
         app.close()
 

@@ -88,13 +88,16 @@ class TestBitmaskEvolution:
         state = _call(state, ["US"], 1)
         assert state["US"]["l"] == _day(1)
 
-    @pytest.mark.parametrize("obs_day, call_day, expected_m", [
-        (1, 1,  _bits(0)),           # same day: idempotent
-        (1, 2,  _bits(0, 1)),        # consecutive days
-        (1, 5,  _bits(0, 4)),        # 4-day gap
-        (1, 15, _bits(0, 14)),       # 14-day gap
-        (1, 30, _bits(0, 29)),       # 29-day gap: last bit still in window (M1)
-    ])
+    @pytest.mark.parametrize(
+        "obs_day, call_day, expected_m",
+        [
+            (1, 1, _bits(0)),  # same day: idempotent
+            (1, 2, _bits(0, 1)),  # consecutive days
+            (1, 5, _bits(0, 4)),  # 4-day gap
+            (1, 15, _bits(0, 14)),  # 14-day gap
+            (1, 30, _bits(0, 29)),  # 29-day gap: last bit still in window (M1)
+        ],
+    )
     def test_bit_positions_after_gap(
         self,
         obs_day: int,
@@ -278,8 +281,8 @@ class TestPruning:
         """Re-added after pruning: m=1, l == today."""
         state: dict[str, Any] = {}
         state = _call(state, ["US"], 1)
-        state = _call(state, [], 31)          # pruned
-        state = _call(state, ["US"], 50)      # re-added
+        state = _call(state, [], 31)  # pruned
+        state = _call(state, ["US"], 50)  # re-added
         assert state["US"]["m"] == 1
         assert state["US"]["l"] == _day(50)
 
@@ -338,7 +341,7 @@ class TestBuildTop:
         """Entry with more active days ranks above entry with fewer."""
         state = {
             "US": {"l": _day(1), "m": _bits(0, 1, 2)},  # bit_count=3
-            "DE": {"l": _day(1), "m": _bits(0)},          # bit_count=1
+            "DE": {"l": _day(1), "m": _bits(0)},  # bit_count=1
         }
         top = _output_top(state, 1)
         assert top[0]["value"] == "US"
@@ -355,7 +358,7 @@ class TestBuildTop:
 
     def test_exactly_limit_entries_returns_all(self) -> None:
         """Exactly 5 distinct entries: all 5 returned."""
-        state = {k: {"l": _day(1), "m": 1 << i} for i, k in enumerate(["A","B","C","D","E"])}
+        state = {k: {"l": _day(1), "m": 1 << i} for i, k in enumerate(["A", "B", "C", "D", "E"])}
         top = _output_top(state, 1)
         assert len(top) == 5
 
@@ -363,12 +366,12 @@ class TestBuildTop:
         """All entries tied at cutoff are included; result count may exceed limit."""
         state = {
             "A": {"l": _day(1), "m": _bits(0, 1, 2, 3)},  # 4
-            "B": {"l": _day(1), "m": _bits(0, 1, 2)},     # 3
-            "C": {"l": _day(1), "m": _bits(0, 1, 2)},     # 3
-            "D": {"l": _day(1), "m": _bits(0, 1)},        # 2
-            "E": {"l": _day(1), "m": _bits(0, 1)},        # 2
-            "F": {"l": _day(1), "m": _bits(0, 1)},        # 2
-            "G": {"l": _day(1), "m": _bits(0)},           # 1
+            "B": {"l": _day(1), "m": _bits(0, 1, 2)},  # 3
+            "C": {"l": _day(1), "m": _bits(0, 1, 2)},  # 3
+            "D": {"l": _day(1), "m": _bits(0, 1)},  # 2
+            "E": {"l": _day(1), "m": _bits(0, 1)},  # 2
+            "F": {"l": _day(1), "m": _bits(0, 1)},  # 2
+            "G": {"l": _day(1), "m": _bits(0)},  # 1
         }
         # Sorted: A=4, B=3, C=3, D=2, E=2, F=2, G=1
         # limit=5, cutoff=items[4][1]=2 → include A,B,C,D,E,F → 6 entries
@@ -380,12 +383,12 @@ class TestBuildTop:
     def test_entries_below_cutoff_excluded(self) -> None:
         """Entries with score strictly below cutoff are not returned."""
         state = {
-            "A": {"l": _day(1), "m": _bits(0,1,2,3,4)},  # 5
-            "B": {"l": _day(1), "m": _bits(0,1,2,3)},    # 4
-            "C": {"l": _day(1), "m": _bits(0,1,2)},      # 3
-            "D": {"l": _day(1), "m": _bits(0,1)},        # 2
-            "E": {"l": _day(1), "m": _bits(0,1)},        # 2
-            "F": {"l": _day(1), "m": _bits(0)},          # 1 — below cutoff
+            "A": {"l": _day(1), "m": _bits(0, 1, 2, 3, 4)},  # 5
+            "B": {"l": _day(1), "m": _bits(0, 1, 2, 3)},  # 4
+            "C": {"l": _day(1), "m": _bits(0, 1, 2)},  # 3
+            "D": {"l": _day(1), "m": _bits(0, 1)},  # 2
+            "E": {"l": _day(1), "m": _bits(0, 1)},  # 2
+            "F": {"l": _day(1), "m": _bits(0)},  # 1 — below cutoff
         }
         # cutoff = items[4][1] = 2; F has score 1 → excluded
         top = _output_top(state, 1)
@@ -476,13 +479,15 @@ class TestInputFiltering:
 
     def test_all_four_dimensions_populated_from_one_complete_item(self) -> None:
         """A single complete PUBLIC item updates all four dimensions."""
-        items = [{
-            "service_scope": "PUBLIC",
-            "country_code": "US",
-            "asn_org": "Acme Inc",
-            "port": 443,
-            "app_name": "nginx",
-        }]
+        items = [
+            {
+                "service_scope": "PUBLIC",
+                "country_code": "US",
+                "asn_org": "Acme Inc",
+                "port": 443,
+                "app_name": "nginx",
+            }
+        ]
         insights: dict[str, Any] = {}
         process_insights(items, insights, _now(1))
         assert "US" in insights["countries"]
@@ -492,10 +497,12 @@ class TestInputFiltering:
 
     def test_applications_dimension_uses_app_name_not_process_name(self) -> None:
         """The applications dimension is keyed by app_name; process_name alone is not sufficient."""
-        items = [{
-            "service_scope": "PUBLIC",
-            "process_name": "nginx",
-        }]
+        items = [
+            {
+                "service_scope": "PUBLIC",
+                "process_name": "nginx",
+            }
+        ]
         insights: dict[str, Any] = {}
         process_insights(items, insights, _now(1))
         assert insights.get("applications", {}) == {}
