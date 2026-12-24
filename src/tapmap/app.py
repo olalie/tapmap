@@ -807,26 +807,33 @@ class TapMap:
         return f"http://{self.runtime.server_host}:{self.runtime.server_port}/"
 
     def _open_browser(self, url: str, delay_s: float = 0.8) -> None:
+        """Open url in the default browser after delay_s seconds on a daemon timer thread.
+
+        Return immediately. Fall back to 0.8 seconds if delay_s is not numeric.
+        """
         try:
             delay = float(delay_s)
         except (TypeError, ValueError):
             delay = 0.8
 
-        def _worker() -> None:
-            try:
-                webbrowser.open(url, new=2)
-            except Exception:
-                return
-
-        timer = threading.Timer(delay, _worker)
+        timer = threading.Timer(delay, self._open_browser_immediately, args=(url,))
         timer.daemon = True
         timer.start()
 
-    @staticmethod
-    def _open_browser_immediately(url: str) -> None:
-        """Open url in the default browser synchronously, without the startup delay."""
-        with contextlib.suppress(Exception):
-            webbrowser.open(url, new=2)
+    def _open_browser_immediately(self, url: str) -> None:
+        """Open url in the default browser synchronously, without the startup delay.
+
+        Log a warning if the browser cannot be launched. Never raise.
+        """
+        try:
+            is_opened = webbrowser.open(url, new=2)
+        except Exception as exc:
+            self.logger.warning("Unable to open the browser at %s. Reason: %s", url, exc)
+            return
+        if not is_opened:
+            self.logger.warning(
+                "Unable to open the browser at %s: no browser could be launched.", url
+            )
 
     @staticmethod
     def _as_children(value: Any) -> list[Any]:

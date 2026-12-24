@@ -70,6 +70,7 @@ def _runtime_ctx(tmp_path: Path) -> RuntimeContext:
 def _bare_app() -> TapMap:
     """Return a TapMap instance with only the attributes needed for method-level tests."""
     app = object.__new__(TapMap)
+    app.logger = logging.getLogger(app_module.__name__)
     app.connection_state = ConnectionState()
     app.unmapped_state = UnmappedState()
     app.significant_connections = SignificantConnections([])
@@ -145,6 +146,102 @@ def test_handle_clear_cache_clears_both_connection_and_unmapped_state() -> None:
     assert app.connection_state.cache == {}
     assert app.unmapped_state.cache == {}
     assert counts == {"sock": 0, "serv": 0, "map": 0, "unm": 0, "loc": 0}
+
+
+# Browser launch
+
+_BROWSER_URL = "http://127.0.0.1:8050/"
+
+
+def _browser_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the messages of captured browser launch warnings."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.getMessage().startswith("Unable to open the browser")
+    ]
+
+
+def test_open_browser_immediately_success_logs_no_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Open the URL in a new tab without logging a warning when the launch succeeds."""
+    app = _bare_app()
+    calls: list[tuple[str, int]] = []
+
+    def _fake_open(url: str, new: int = 0) -> bool:
+        """Record the call and report a successful launch."""
+        calls.append((url, new))
+        return True
+
+    monkeypatch.setattr(app_module.webbrowser, "open", _fake_open)
+
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        app._open_browser_immediately(_BROWSER_URL)
+
+    assert calls == [(_BROWSER_URL, 2)]
+    assert _browser_warnings(caplog) == []
+
+
+def test_open_browser_immediately_logs_one_warning_when_no_browser_launches(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Log one warning with the URL when webbrowser.open() returns False."""
+    app = _bare_app()
+    monkeypatch.setattr(app_module.webbrowser, "open", lambda url, new=0: False)
+
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        app._open_browser_immediately(_BROWSER_URL)
+
+    assert _browser_warnings(caplog) == [
+        f"Unable to open the browser at {_BROWSER_URL}: no browser could be launched."
+    ]
+
+
+def test_open_browser_immediately_logs_one_warning_and_does_not_raise_on_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Log one warning with the URL and reason when webbrowser.open() raises."""
+    app = _bare_app()
+
+    def _raise(url: str, new: int = 0) -> bool:
+        """Simulate a failing browser launcher."""
+        raise OSError("launcher failed")
+
+    monkeypatch.setattr(app_module.webbrowser, "open", _raise)
+
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        app._open_browser_immediately(_BROWSER_URL)
+
+    assert _browser_warnings(caplog) == [
+        f"Unable to open the browser at {_BROWSER_URL}. Reason: launcher failed"
+    ]
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_open_browser_schedules_shared_launch_on_daemon_timer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Schedule the launch on a started daemon timer that reports failures."""
+    app = _bare_app()
+    started_timers: list[threading.Timer] = []
+    monkeypatch.setattr(threading.Timer, "start", lambda timer: started_timers.append(timer))
+    monkeypatch.setattr(app_module.webbrowser, "open", lambda url, new=0: False)
+
+    app._open_browser(_BROWSER_URL)
+
+    [timer] = started_timers
+    assert timer.interval == 0.8
+    assert timer.daemon
+
+    # Timer.run() waits for the interval; call the scheduled function directly.
+    with caplog.at_level(logging.WARNING, logger=app_module.__name__):
+        timer.function(*timer.args)
+
+    assert _browser_warnings(caplog) == [
+        f"Unable to open the browser at {_BROWSER_URL}: no browser could be launched."
+    ]
 
 
 # --- Deferred AppInfo verification ---

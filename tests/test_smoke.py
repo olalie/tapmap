@@ -200,9 +200,13 @@ def test_create_tray_icon_wires_open_and_quit_callbacks(tmp_path: Path, monkeypa
 
         monkeypatch.setattr(app_module, "create_tray_icon", _fake_create_tray_icon)
         opened_urls: list[str] = []
-        monkeypatch.setattr(
-            app_module.webbrowser, "open", lambda url, new=0: opened_urls.append(url)
-        )
+
+        def _fake_open(url: str, new: int = 0) -> bool:
+            """Record the URL and report a successful browser launch."""
+            opened_urls.append(url)
+            return True
+
+        monkeypatch.setattr(app_module.webbrowser, "open", _fake_open)
 
         icon = app._create_tray_icon()
 
