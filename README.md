@@ -401,7 +401,9 @@ Many thanks to the community members who reported bugs, tested pre-release build
 
 - @mad-tunes for suggesting optional browser launch control when running TapMap as a service, and configurable cache retention to reduce map clutter on busy systems.
 
-- @forthrin for detailed first-use feedback and suggestions that improved map navigation and overall usability.
+- @forthrin for detailed first-use feedback and suggestions that improved map navigation and overall usability, and for reporting that no browser tab opened when TapMap was already running, which led to logging of browser launch failures.
 
 - @Zigul1 for reporting the broken MaxMind links in GeoIP Database Management.
+
+- @JustinWebDev for reporting the loading spinner issue in windows, and for feedback that led to clearer bind scopes in Open ports and a clearer Technical details option.
 
