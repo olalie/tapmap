@@ -1,5 +1,7 @@
 # Unreleased
 
+## 1.16.2 - 2026-12-27
+
 ### Features
 - TapMap now warns when the City or ASN database in use is more than 30 days old. A yellow warning icon appears in the status line and opens GeoIP Database Management, which shows the same warning. The age is read from the local databases, without contacting the provider.
 
