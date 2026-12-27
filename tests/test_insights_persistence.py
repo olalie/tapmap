@@ -536,6 +536,31 @@ def test_acquire_lock_exits_when_same_process_running(tmp_path: Path) -> None:
     mock_open.assert_called_once_with("http://127.0.0.1:8050/", new=2)
 
 
+def test_acquire_lock_exits_and_logs_when_browser_launch_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Log the browser launch failure and still exit with code 1."""
+    app = _bare_app(tmp_path)
+    app._lock_path.write_text(json.dumps({"pid": 123, "create_time": 1.23}))
+
+    running = MagicMock()
+    running.pid = 123
+    running.create_time.return_value = 1.23
+
+    with (
+        patch("psutil.Process", return_value=running),
+        patch("tapmap.app.webbrowser.open", side_effect=OSError("launcher failed")),
+        caplog.at_level(logging.WARNING, logger="test"),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        app._acquire_lock()
+
+    assert exc_info.value.code == 1
+    assert "Unable to open the browser at http://127.0.0.1:8050/. Reason: launcher failed" in (
+        caplog.text
+    )
+
+
 def test_acquire_lock_does_not_open_browser_for_docker(tmp_path: Path) -> None:
     """Do not open a browser for an existing Docker instance."""
     app = _bare_app(tmp_path)

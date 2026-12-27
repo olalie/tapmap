@@ -107,9 +107,7 @@ def test_ensure_native_app_data_dir_creates_directory_and_readme(
     assert (result / "README.txt").read_text(encoding="utf-8") == app_dirs.README_TEXT
 
 
-def test_open_folder_returns_error_when_xdg_open_is_missing(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_open_folder_returns_error_when_xdg_open_is_missing(monkeypatch, tmp_path: Path) -> None:
     """Return an error when xdg-open is unavailable."""
     monkeypatch.setattr(app_dirs.platform, "system", lambda: "Linux")
     monkeypatch.setattr(app_dirs.shutil, "which", lambda name: None)
@@ -120,9 +118,7 @@ def test_open_folder_returns_error_when_xdg_open_is_missing(
     assert message == "xdg-open is not available on this system."
 
 
-def test_open_folder_returns_success_when_xdg_open_succeeds(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_open_folder_returns_success_when_xdg_open_succeeds(monkeypatch, tmp_path: Path) -> None:
     """Return success when xdg-open succeeds."""
 
     class CompletedProcess:
@@ -172,15 +168,11 @@ def test_open_folder_returns_failure_message_when_xdg_open_fails(
     assert message == "xdg-open failed. permission denied"
 
 
-def test_open_folder_launches_new_explorer_process_on_windows(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_open_folder_launches_new_explorer_process_on_windows(monkeypatch, tmp_path: Path) -> None:
     """Open the folder via Explorer on Windows."""
     calls: list[Any] = []
     monkeypatch.setattr(app_dirs.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(
-        app_dirs.subprocess, "Popen", lambda args, **kwargs: calls.append(args)
-    )
+    monkeypatch.setattr(app_dirs.subprocess, "Popen", lambda args, **kwargs: calls.append(args))
 
     ok, message = app_dirs.open_folder(tmp_path)
 
@@ -211,9 +203,7 @@ def test_reveal_in_file_manager_selects_file_on_windows(monkeypatch, tmp_path: P
 
     calls: list[Any] = []
     monkeypatch.setattr(app_dirs.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(
-        app_dirs.subprocess, "Popen", lambda args, **kwargs: calls.append(args)
-    )
+    monkeypatch.setattr(app_dirs.subprocess, "Popen", lambda args, **kwargs: calls.append(args))
 
     ok, message = app_dirs.reveal_in_file_manager(target)
 
@@ -230,9 +220,7 @@ def test_reveal_in_file_manager_selects_file_on_macos(monkeypatch, tmp_path: Pat
 
     calls: list[list[str]] = []
     monkeypatch.setattr(app_dirs.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(
-        app_dirs.subprocess, "Popen", lambda args, **kwargs: calls.append(args)
-    )
+    monkeypatch.setattr(app_dirs.subprocess, "Popen", lambda args, **kwargs: calls.append(args))
 
     ok, message = app_dirs.reveal_in_file_manager(target)
 
@@ -241,9 +229,7 @@ def test_reveal_in_file_manager_selects_file_on_macos(monkeypatch, tmp_path: Pat
     assert calls == [["open", "-R", str(target)]]
 
 
-def test_reveal_in_file_manager_selects_file_on_linux_via_dbus(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_reveal_in_file_manager_selects_file_on_linux_via_dbus(monkeypatch, tmp_path: Path) -> None:
     """Reveal with selection via the FileManager1 D-Bus interface on Linux."""
 
     class CompletedProcess:

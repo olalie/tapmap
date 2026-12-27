@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 class DisplayState(Enum):
     """State shown by the autostart control."""
+
     ON = "on"
     OFF = "off"
     UNAVAILABLE = "unavailable"
@@ -16,6 +17,7 @@ class DisplayState(Enum):
 
 class ClickAction(Enum):
     """Action to perform when the autostart control is clicked."""
+
     NONE = "none"
     DISABLE = "disable"
     ENABLE = "enable"
@@ -27,6 +29,7 @@ class ClickAction(Enum):
 
 class ElevationStatus(Enum):
     """Whether TapMap is running with administrator privileges."""
+
     NOT_ELEVATED = "not_elevated"
     ELEVATED = "elevated"
     UNKNOWN = "unknown"
@@ -34,6 +37,7 @@ class ElevationStatus(Enum):
 
 class WriteOutcome(Enum):
     """Result of an autostart write attempt."""
+
     OK = "ok"
     CONFLICT = "conflict"
     ERROR = "error"
@@ -55,6 +59,7 @@ class NativeAutostartStatus:
 
 class AutostartDecision(NamedTuple):
     """State to display and action to perform when clicked."""
+
     display_state: DisplayState
     click_action: ClickAction
 
@@ -84,9 +89,7 @@ def decide_autostart_display(
 
     if elevation == ElevationStatus.ELEVATED:
         # Administrator mode may read autostart state but must not change it.
-        return AutostartDecision(
-            DisplayState.ON if is_on else DisplayState.OFF, ClickAction.NONE
-        )
+        return AutostartDecision(DisplayState.ON if is_on else DisplayState.OFF, ClickAction.NONE)
 
     if is_on:
         return AutostartDecision(DisplayState.ON, ClickAction.DISABLE)
@@ -105,6 +108,7 @@ def decide_autostart_display(
 
 class MacosMainAppStatus(Enum):
     """Represent SMAppService.mainApp status."""
+
     NOT_REGISTERED = "not_registered"
     ENABLED = "enabled"
     REQUIRES_APPROVAL = "requires_approval"
@@ -152,6 +156,7 @@ def decide_macos_autostart_display(
 
 class LinuxAutostartState(Enum):
     """Represent the state of TapMap's XDG autostart entry."""
+
     ABSENT = "absent"
     ENABLED = "enabled"
     DISABLED = "disabled"

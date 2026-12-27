@@ -248,9 +248,7 @@ class TestDownloadPair:
     ) -> None:
         """GeoDbService.install() must log a failed MaxMind download without the license key."""
         service = GeoDbService(_runtime_ctx(tmp_path))
-        monkeypatch.setattr(
-            service.maxmind, "load_credentials", lambda: (ACCOUNT_ID, LICENSE_KEY)
-        )
+        monkeypatch.setattr(service.maxmind, "load_credentials", lambda: (ACCOUNT_ID, LICENSE_KEY))
         url = _leaking_url(service.maxmind, service.maxmind.CITY_DOWNLOAD_NAME)
 
         def fake_get(*_args: Any, **_kwargs: Any) -> Any:

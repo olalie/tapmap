@@ -58,11 +58,7 @@ def _render(*, notifications_enabled: bool = False, **overrides: Any) -> list[An
 
 def _section_table(result: list[Any], heading: str) -> html.Table:
     """Return the kv_table immediately following the H2 with the given text."""
-    idx = next(
-        i
-        for i, c in enumerate(result)
-        if isinstance(c, html.H2) and c.children == heading
-    )
+    idx = next(i for i, c in enumerate(result) if isinstance(c, html.H2) and c.children == heading)
     table = result[idx + 1]
     assert isinstance(table, html.Table)
     return table

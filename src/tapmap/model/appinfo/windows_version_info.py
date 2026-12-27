@@ -80,9 +80,7 @@ def get_version_info(path: str) -> dict[str, str | None]:
 
     fields: dict[str, str | None] = {}
     for name in ("ProductName", "CompanyName", "FileDescription"):
-        if _version.VerQueryValueW(
-            buf, prefix + name, ctypes.byref(ptr), ctypes.byref(length)
-        ):
+        if _version.VerQueryValueW(buf, prefix + name, ctypes.byref(ptr), ctypes.byref(length)):
             fields[name] = ctypes.wstring_at(ptr)
         else:
             fields[name] = None

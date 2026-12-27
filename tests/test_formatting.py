@@ -2,16 +2,36 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tapmap.ui.formatting import (
     PENDING_VERIFICATION_STATUS,
     display_verification_status,
     elide_path_middle,
     escape_markup,
     humanize_camel_case,
+    pretty_bind_ip,
     verification_status_color,
     verification_status_glyph,
     verification_status_label,
 )
+
+
+@pytest.mark.parametrize(
+    ("ip", "expected"),
+    [
+        ("0.0.0.0", "ALL (IPv4)"),
+        ("::", "ALL (IPv6)"),
+        ("0:0:0:0:0:0:0:0", "ALL (IPv6)"),
+        ("192.168.1.10", "192.168.1.10"),
+        ("2001:db8::1", "2001:db8::1"),
+        ("bad-ip", "bad-ip"),
+        ("", ""),
+    ],
+)
+def test_pretty_bind_ip_labels_only_unspecified_addresses(ip: str, expected: str) -> None:
+    """Label unspecified addresses by family and return other values unchanged."""
+    assert pretty_bind_ip(ip) == expected
 
 
 def test_verification_status_color_pending_is_white() -> None:

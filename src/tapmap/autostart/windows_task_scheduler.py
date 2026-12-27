@@ -74,9 +74,7 @@ def _invoke(obj: Any, name: str, *args: Any) -> Any:
 
 def _get(obj: Any, name: str) -> Any:
     """Read a COM property via reflection."""
-    return obj.GetType().InvokeMember(
-        name, _BindingFlags.GetProperty, None, obj, _object_array([])
-    )
+    return obj.GetType().InvokeMember(name, _BindingFlags.GetProperty, None, obj, _object_array([]))
 
 
 def _get_indexed(obj: Any, name: str, index: int) -> Any:
@@ -91,9 +89,7 @@ def _get_indexed(obj: Any, name: str, index: int) -> Any:
 
 def _set(obj: Any, name: str, value: Any) -> None:
     """Set a COM property via reflection."""
-    obj.GetType().InvokeMember(
-        name, _BindingFlags.SetProperty, None, obj, _object_array([value])
-    )
+    obj.GetType().InvokeMember(name, _BindingFlags.SetProperty, None, obj, _object_array([value]))
 
 
 def _connect_service() -> Any:
@@ -239,9 +235,7 @@ def create_or_update_task_if_owned_or_absent(
         raise TaskQueryError(str(exc)) from exc
 
 
-def set_task_enabled_if_recognized(
-    enabled: bool, *, current_username: str, exe_path: str
-) -> None:
+def set_task_enabled_if_recognized(enabled: bool, *, current_username: str, exe_path: str) -> None:
     """Enable or disable the task only if it is recognized as ours."""
     _ensure_loaded()
     try:

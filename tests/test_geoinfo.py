@@ -1,6 +1,7 @@
 """Test GeoInfo lookup, enrichment, cache, and pair reload behavior."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,16 +10,22 @@ from tapmap.model.geoinfo import GeoInfo
 
 CITY_DB = Path("City.mmdb")
 ASN_DB = Path("ASN.mmdb")
+BUILD_EPOCH = 1_798_000_000
 
 
 class FakeReader:
     """Provide a minimal MaxMind reader stub."""
 
-    def __init__(self, mapping):
-        """Store the records returned per IP."""
+    def __init__(self, mapping, build_epoch: int = BUILD_EPOCH):
+        """Store the records returned per IP and the database build epoch."""
         self._mapping = mapping
+        self._build_epoch = build_epoch
         self.calls = []
         self.closed = False
+
+    def metadata(self):
+        """Return metadata with the database build epoch."""
+        return SimpleNamespace(build_epoch=self._build_epoch)
 
     def get(self, ip):
         """Return mapped value for IP."""
@@ -168,20 +175,42 @@ def test_close_closes_readers_and_clears_cache(monkeypatch) -> None:
     assert asn_reader.closed is True
     assert geo.provider == "none"
     assert geo.enabled is False
+    assert geo.oldest_build_epoch is None
     assert geo.lookup(ip)["lat"] is None
+
+
+@pytest.mark.parametrize(
+    ("city_epoch", "asn_epoch"),
+    [
+        pytest.param(BUILD_EPOCH - 100, BUILD_EPOCH, id="city-older"),
+        pytest.param(BUILD_EPOCH, BUILD_EPOCH - 100, id="asn-older"),
+    ],
+)
+def test_reload_records_the_older_build_epoch_of_the_pair(
+    monkeypatch, city_epoch: int, asn_epoch: int
+) -> None:
+    """Verify reload records the build epoch of whichever database is older."""
+    readers = {CITY_DB: FakeReader({}, city_epoch), ASN_DB: FakeReader({}, asn_epoch)}
+    monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
+    geo = GeoInfo()
+
+    geo.reload(provider="maxmind", city_db=CITY_DB, asn_db=ASN_DB)
+
+    assert geo.oldest_build_epoch == BUILD_EPOCH - 100
 
 
 def test_reload_replaces_readers_and_records_provider(monkeypatch) -> None:
     """Verify reload opens the new pair, closes the previous readers, and records its provider."""
     geo, maxmind_city, maxmind_asn = _open_fake_pair(monkeypatch, {}, {})
-    dbip_city = FakeReader({})
-    dbip_asn = FakeReader({})
+    dbip_city = FakeReader({}, BUILD_EPOCH + 100)
+    dbip_asn = FakeReader({}, BUILD_EPOCH + 100)
     readers = {Path("DBIP-City.mmdb"): dbip_city, Path("DBIP-ASN.mmdb"): dbip_asn}
     monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
 
     geo.reload(provider="dbip", city_db=Path("DBIP-City.mmdb"), asn_db=Path("DBIP-ASN.mmdb"))
 
     assert geo.provider == "dbip"
+    assert geo.oldest_build_epoch == BUILD_EPOCH + 100
     assert maxmind_city.closed is True
     assert maxmind_asn.closed is True
     assert dbip_city.closed is False
@@ -215,7 +244,7 @@ def test_failed_reload_keeps_current_readers_provider_and_cache(monkeypatch) -> 
         asn_mapping={},
     )
     assert geo.lookup(ip)["lat"] == 5.0
-    dbip_city = FakeReader({})
+    dbip_city = FakeReader({}, BUILD_EPOCH + 100)
 
     def fake_open_database(path):
         """Open the DB-IP City file; fail for the DB-IP ASN file."""
@@ -229,10 +258,46 @@ def test_failed_reload_keeps_current_readers_provider_and_cache(monkeypatch) -> 
         geo.reload(provider="dbip", city_db=Path("DBIP-City.mmdb"), asn_db=Path("DBIP-ASN.mmdb"))
 
     assert geo.provider == "maxmind"
+    assert geo.oldest_build_epoch == BUILD_EPOCH
     assert dbip_city.closed is True
     assert maxmind_city.closed is False
     assert maxmind_asn.closed is False
     assert geo.lookup(ip)["lat"] == 5.0
+    assert maxmind_city.calls == [ip]
+
+
+def test_reload_with_unreadable_metadata_closes_new_readers_and_keeps_current_pair(
+    monkeypatch,
+) -> None:
+    """Verify a metadata failure after both new files open leaves the open pair in use."""
+    ip = "203.0.113.70"
+    geo, maxmind_city, maxmind_asn = _open_fake_pair(
+        monkeypatch,
+        city_mapping={ip: {"location": {"latitude": 7.0, "longitude": 8.0}}},
+        asn_mapping={},
+    )
+    assert geo.lookup(ip)["lat"] == 7.0
+    dbip_city = FakeReader({}, BUILD_EPOCH + 100)
+    dbip_asn = FakeReader({}, BUILD_EPOCH + 100)
+
+    def unreadable_metadata():
+        """Fail like a reader without readable metadata."""
+        raise RuntimeError("metadata unavailable")
+
+    dbip_asn.metadata = unreadable_metadata
+    readers = {Path("DBIP-City.mmdb"): dbip_city, Path("DBIP-ASN.mmdb"): dbip_asn}
+    monkeypatch.setattr(geoinfo.maxminddb, "open_database", readers.__getitem__)
+
+    with pytest.raises(RuntimeError):
+        geo.reload(provider="dbip", city_db=Path("DBIP-City.mmdb"), asn_db=Path("DBIP-ASN.mmdb"))
+
+    assert dbip_city.closed is True
+    assert dbip_asn.closed is True
+    assert geo.provider == "maxmind"
+    assert geo.oldest_build_epoch == BUILD_EPOCH
+    assert maxmind_city.closed is False
+    assert maxmind_asn.closed is False
+    assert geo.lookup(ip)["lat"] == 7.0
     assert maxmind_city.calls == [ip]
 
 

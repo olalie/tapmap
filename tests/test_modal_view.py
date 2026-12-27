@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from dash import html
 
+from tapmap.model.model import Model
 from tapmap.state.connection_state import ConnectionState
 from tapmap.ui.formatting import elide_path_middle
 from tapmap.ui.modal_view import ModalTextBuilder
@@ -12,11 +13,7 @@ from tapmap.ui.service_point_view import ServicePointViewBuilder
 
 
 def _click_data(idx: int = 0) -> dict:
-    return {
-        "points": [
-            {"customdata": {"kind": "geo_point", "idx": idx}, "lon": 1.0, "lat": 2.0}
-        ]
-    }
+    return {"points": [{"customdata": {"kind": "geo_point", "idx": idx}, "lon": 1.0, "lat": 2.0}]}
 
 
 def _builder() -> ModalTextBuilder:
@@ -55,10 +52,7 @@ def test_for_click_renders_color_span_as_html_span() -> None:
 
 def test_for_click_renders_multi_character_color_span_as_html_span() -> None:
     """A multi-character colored span (e.g. verification status text) renders as one html.Span."""
-    detail = (
-        'Firefox (Mozilla Corporation, '
-        '<span style="color:#00ff66">Trusted and signed</span>)'
-    )
+    detail = 'Firefox (Mozilla Corporation, <span style="color:#00ff66">Trusted and signed</span>)'
     view = {"details": {"0": detail}}
 
     result = _builder().for_click(_click_data(), view, is_docker=False)
@@ -90,10 +84,7 @@ def test_for_click_renders_exe_tag_as_clickable_span_with_tooltip() -> None:
 
 def test_for_click_assigns_distinct_ids_to_multiple_exe_tags() -> None:
     """Multiple executable entries in one panel get unique pattern-matching ids."""
-    detail = (
-        '<exe full="C:\\a.exe">C:\\a.exe</exe>\n'
-        '<exe full="C:\\b.exe">C:\\b.exe</exe>'
-    )
+    detail = '<exe full="C:\\a.exe">C:\\a.exe</exe>\n<exe full="C:\\b.exe">C:\\b.exe</exe>'
     view = {"details": {"0": detail}}
 
     result = _builder().for_click(_click_data(), view, is_docker=False)
@@ -179,6 +170,86 @@ def test_for_action_menu_unmapped_routes_to_unmapped_view() -> None:
 
     table = next(c for c in result if isinstance(c, html.Table))
     assert table is not None
+
+
+def _open_port_row(
+    ip: str, port: int, *, proto: str = "TCP", process: str = "app", pid: int = 1
+) -> dict[str, Any]:
+    """Return an Open ports row built with the model's address and scope helpers."""
+    return {
+        "proto": proto,
+        "local_address": Model._format_local_address(ip, port),
+        "bind_scope": Model._bind_scope(ip),
+        "process_label": process,
+        "process_status": "OK",
+        "pid": pid,
+    }
+
+
+def _open_ports_cells(rows: list[dict[str, Any]]) -> list[list[html.Td]]:
+    """Render Open ports for rows and return the cells of each body row."""
+    result = _builder().for_action(
+        "menu_open_ports", snapshot={"open_ports": rows}, show_system=True, is_docker=False
+    )
+    table = next(c for c in result if isinstance(c, html.Table))
+    tbody = next(c for c in table.children if isinstance(c, html.Tbody))
+    return [tr.children for tr in tbody.children]
+
+
+@pytest.mark.parametrize(
+    ("ip", "expected_scope", "expected_local_ip"),
+    [
+        ("0.0.0.0", "ALL", "ALL (IPv4)"),
+        ("::", "ALL", "ALL (IPv6)"),
+        ("0:0:0:0:0:0:0:0", "ALL", "ALL (IPv6)"),
+        ("8.8.8.8", "PUBLIC", "8.8.8.8"),
+        ("fe80::1", "LAN", "fe80::1"),
+    ],
+)
+def test_open_ports_scope_and_local_ip_are_consistent(
+    ip: str, expected_scope: str, expected_local_ip: str
+) -> None:
+    """Show wildcard bindings as ALL in both columns and keep the full address as tooltip."""
+    row = _open_port_row(ip, 8080)
+    scope_cell, _proto, _port, local_ip_cell, *_ = _open_ports_cells([row])[0]
+
+    assert scope_cell.children.children == expected_scope
+    assert local_ip_cell.children.children == expected_local_ip
+    assert local_ip_cell.children.title == row["local_address"]
+
+
+def test_open_ports_sorts_by_bind_scope_then_protocol_port_process_and_pid() -> None:
+    """Order rows ALL, PUBLIC, LAN, LOCAL, UNKNOWN, then unrecognized scopes."""
+    rows = [
+        {**_open_port_row("10.0.0.1", 80), "bind_scope": "OTHER"},
+        {**_open_port_row("10.0.0.1", 80), "bind_scope": "UNKNOWN"},
+        _open_port_row("127.0.0.1", 80),
+        _open_port_row("192.168.1.10", 80),
+        _open_port_row("8.8.8.8", 80),
+        _open_port_row("0.0.0.0", 53, proto="UDP"),
+        _open_port_row("0.0.0.0", 443),
+        _open_port_row("0.0.0.0", 80, process="b", pid=2),
+        _open_port_row("0.0.0.0", 80, pid=3),
+        _open_port_row("::", 80, pid=1),
+    ]
+
+    order = [
+        tuple(cells[i].children.children for i in (0, 1, 2, 6, 5))
+        for cells in _open_ports_cells(rows)
+    ]
+
+    assert order == [
+        ("ALL", "TCP", "80", "app", "1"),
+        ("ALL", "TCP", "80", "app", "3"),
+        ("ALL", "TCP", "80", "b", "2"),
+        ("ALL", "TCP", "443", "app", "1"),
+        ("ALL", "UDP", "53", "app", "1"),
+        ("PUBLIC", "TCP", "80", "app", "1"),
+        ("LAN", "TCP", "80", "app", "1"),
+        ("LOCAL", "TCP", "80", "app", "1"),
+        ("UNKNOWN", "TCP", "80", "app", "1"),
+        ("OTHER", "TCP", "80", "app", "1"),
+    ]
 
 
 def test_geodb_management_maxmind_links_open_maxmind_pages() -> None:

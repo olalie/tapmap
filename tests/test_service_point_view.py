@@ -326,9 +326,7 @@ def test_build_app_summary_aligns_app_value_with_other_rows() -> None:
     HTML markup is stripped before comparing, since tags consume no visual
     width when rendered but would otherwise skew a raw string index.
     """
-    entries = [
-        _entry(app_name="Spotify", app_verification_status="verified", asn_org="Google LLC")
-    ]
+    entries = [_entry(app_name="Spotify", app_verification_status="verified", asn_org="Google LLC")]
 
     summary = ServicePointViewBuilder()._build_app_summary(
         place="United States", country_code="US", entries=entries
@@ -983,8 +981,7 @@ def test_format_app_line_colorizes_only_the_verification_status_text() -> None:
     line = ServicePointViewBuilder()._format_app_line(app)
 
     assert line == (
-        'Firefox (Mozilla Corporation, '
-        '<span style="color:#00ff66">Trusted and signed</span>)'
+        'Firefox (Mozilla Corporation, <span style="color:#00ff66">Trusted and signed</span>)'
     )
 
 

@@ -53,6 +53,7 @@ class VerificationStatus(StrEnum):
     FAILED = "failed"
     UNKNOWN = "unknown"
 
+
 @dataclass(frozen=True)
 class ApplicationMetadata:
     """Application identity and verification metadata resolved for one executable path.

@@ -42,9 +42,7 @@ def _status(
 
 def test_source_run_is_off_and_inert_regardless_of_status() -> None:
     """Show autostart as off and disabled for a source run."""
-    status = _status(
-        present=True, recognized=True, enabled=True, matches_preferred_definition=True
-    )
+    status = _status(present=True, recognized=True, enabled=True, matches_preferred_definition=True)
 
     result = decide_autostart_display(status=status, elevation=_NOT_ELEVATED, is_source_run=True)
 
@@ -62,9 +60,7 @@ def test_unqueryable_native_state_is_unavailable() -> None:
 
 def test_recognized_current_enabled_is_on_with_disable_action() -> None:
     """Show an enabled current TapMap task as on."""
-    status = _status(
-        present=True, recognized=True, enabled=True, matches_preferred_definition=True
-    )
+    status = _status(present=True, recognized=True, enabled=True, matches_preferred_definition=True)
 
     result = decide_autostart_display(status=status, elevation=_NOT_ELEVATED, is_source_run=False)
 
@@ -113,9 +109,7 @@ def test_stale_definition_is_off_with_repair_action() -> None:
 
 def test_elevated_recognized_current_enabled_shows_on_but_blocks_writes() -> None:
     """Show the current state but block changes when elevated."""
-    status = _status(
-        present=True, recognized=True, enabled=True, matches_preferred_definition=True
-    )
+    status = _status(present=True, recognized=True, enabled=True, matches_preferred_definition=True)
 
     result = decide_autostart_display(status=status, elevation=_ELEVATED, is_source_run=False)
 
@@ -133,9 +127,7 @@ def test_elevated_off_state_also_blocks_writes() -> None:
 
 def test_unknown_elevation_is_unavailable_even_when_native_state_is_on() -> None:
     """Show autostart as unavailable when elevation cannot be determined."""
-    status = _status(
-        present=True, recognized=True, enabled=True, matches_preferred_definition=True
-    )
+    status = _status(present=True, recognized=True, enabled=True, matches_preferred_definition=True)
 
     result = decide_autostart_display(
         status=status, elevation=_UNKNOWN_ELEVATION, is_source_run=False

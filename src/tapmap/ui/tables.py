@@ -36,12 +36,15 @@ def build_table(
     header_cells: Sequence[str],
     body_rows: Iterable[Any],
 ) -> html.Table:
-    """Build a Dash HTML table with colgroup, thead and tbody."""
+    """Build a Dash HTML table with colgroup, thead and tbody.
+
+    Non-empty header cells carry their full text as a tooltip.
+    """
     colgroup = html.Colgroup(
         [html.Col(style={"width": col.width}) if col.width else html.Col() for col in columns]
     )
 
-    thead = html.Thead(html.Tr([html.Th(h) for h in header_cells]))
+    thead = html.Thead(html.Tr([html.Th(h, title=h or None) for h in header_cells]))
 
     tbody = html.Tbody(list(body_rows))
 

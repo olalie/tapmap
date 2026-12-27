@@ -68,6 +68,7 @@ from tapmap.significant_connections_persistence import (
 )
 from tapmap.state.connection_analyzer import ConnectionAnalyzer
 from tapmap.state.connection_state import ConnectionState
+from tapmap.state.geodb_age import is_geodb_outdated
 from tapmap.state.insights import entry_history
 from tapmap.state.insights_log import write_insights_log
 from tapmap.state.insights_state import CURRENT_SCHEMA_VERSION, InsightsState
@@ -151,7 +152,7 @@ class TapMap:
         }
     )
     MENU_COMMANDS: ClassVar[frozenset[str]] = frozenset(
-        {"menu_clear_cache", "menu_export_cache"}
+        {"menu_clear_cache", "menu_export_cache", "menu_fit_connections"}
     )
 
     MIN_FLASH_S = 3.0
@@ -187,9 +188,7 @@ class TapMap:
         self.connection_state = ConnectionState(
             cache_retention_min=self.runtime.cache_retention_min
         )
-        self.unmapped_state = UnmappedState(
-            cache_retention_min=self.runtime.cache_retention_min
-        )
+        self.unmapped_state = UnmappedState(cache_retention_min=self.runtime.cache_retention_min)
         self._status_cache = StatusCache(cache_retention_min=self.runtime.cache_retention_min)
         # Technical details setting the current ui_view was built with, so a
         # setting change can trigger an immediate rebuild instead of waiting for
@@ -462,9 +461,7 @@ class TapMap:
             "geo_provider": geo_provider,
             # The disk date describes the open readers only when both name the same provider.
             "geo_database_date": (
-                geo_status["local_display_date"]
-                if geo_status["provider"] == geo_provider
-                else None
+                geo_status["local_display_date"] if geo_status["provider"] == geo_provider else None
             ),
             "notification_learning_days": self.runtime.notification_learning_days,
             "desktop_notifications_available": self.desktop_notification_channel is not None,
@@ -495,6 +492,10 @@ class TapMap:
             self.logger.exception("Unable to open GeoIP databases")
             return False
         return True
+
+    def _is_geodb_outdated(self) -> bool:
+        """Return True when a database of the open GeoIP pair is more than 30 days old."""
+        return is_geodb_outdated(self.model.geoinfo.oldest_build_epoch, time.time())
 
     def _activate_geodb_pair(self, pair: GeoDbPair) -> None:
         """Activate pair in the GeoIP readers; raise and keep the current readers on failure."""
@@ -683,7 +684,7 @@ class TapMap:
         start = self.geodb_runner.run if action == "recheck" else self.geodb_runner.start
         start(action, lambda: self._run_geodb_operation(handler))
         return self.geodb_runner.state()
-   
+
     def _handle_clear_cache(
         self, status_cache: StatusCache, technical_details_enabled: bool
     ) -> tuple[Any, Any, Any, Any, Any]:
@@ -808,26 +809,33 @@ class TapMap:
         return f"http://{self.runtime.server_host}:{self.runtime.server_port}/"
 
     def _open_browser(self, url: str, delay_s: float = 0.8) -> None:
+        """Open url in the default browser after delay_s seconds on a daemon timer thread.
+
+        Return immediately. Fall back to 0.8 seconds if delay_s is not numeric.
+        """
         try:
             delay = float(delay_s)
         except (TypeError, ValueError):
             delay = 0.8
 
-        def _worker() -> None:
-            try:
-                webbrowser.open(url, new=2)
-            except Exception:
-                return
-
-        timer = threading.Timer(delay, _worker)
+        timer = threading.Timer(delay, self._open_browser_immediately, args=(url,))
         timer.daemon = True
         timer.start()
 
-    @staticmethod
-    def _open_browser_immediately(url: str) -> None:
-        """Open url in the default browser synchronously, without the startup delay."""
-        with contextlib.suppress(Exception):
-            webbrowser.open(url, new=2)
+    def _open_browser_immediately(self, url: str) -> None:
+        """Open url in the default browser synchronously, without the startup delay.
+
+        Log a warning if the browser cannot be launched. Never raise.
+        """
+        try:
+            is_opened = webbrowser.open(url, new=2)
+        except Exception as exc:
+            self.logger.warning("Unable to open the browser at %s. Reason: %s", url, exc)
+            return
+        if not is_opened:
+            self.logger.warning(
+                "Unable to open the browser at %s: no browser could be launched.", url
+            )
 
     @staticmethod
     def _as_children(value: Any) -> list[Any]:
@@ -1172,6 +1180,7 @@ class TapMap:
             Input("menu_help", "n_clicks"),
             Input("menu_clear_cache", "n_clicks"),
             Input("menu_autostart", "n_clicks", allow_optional=True),
+            Input("menu_fit_connections", "n_clicks"),
             Input("menu_exit", "n_clicks"),
             State("menu_open", "data"),
             State("insights_on", "data"),
@@ -1195,6 +1204,7 @@ class TapMap:
             _help: int,
             _clear: int,
             _autostart: int | None,
+            _fit_connections: int,
             _exit: int,
             menu_open: Any,
             insights_on: Any,
@@ -1293,7 +1303,7 @@ class TapMap:
                 (Output("btn_install_maxmind", "disabled"), True, False),
                 (Output("btn_update_databases", "disabled"), True, False),
                 (Output("btn_check_databases", "disabled"), True, False),
-],
+            ],
             prevent_initial_call=True,
         )
         def geodb_controller(
@@ -1351,7 +1361,7 @@ class TapMap:
             if data.get("version") == state["version"]:
                 raise PreventUpdate
             return state
-        
+
     def _register_os_callbacks(self) -> None:
         @self.app.callback(
             Input("btn_open_data", "n_clicks", allow_optional=True),
@@ -1834,6 +1844,7 @@ class TapMap:
                 },
                 "n_clicks",
             ),
+            Input("btn_geodb_age_warning", "n_clicks"),
             Input("key_action", "data"),
             Input("geodb_state", "data"),
             State("modal_state", "data"),
@@ -1859,6 +1870,7 @@ class TapMap:
             _sc_row_clicks: list[int],
             _sc_back_clicks: int | None,
             _insights_entry_clicks: list[int],
+            _geodb_age_warning_clicks: int | None,
             key_action: Any,
             geodb_state_data: Any,
             modal_state_data: Any,
@@ -1870,7 +1882,7 @@ class TapMap:
                 current_state.get("screen") if isinstance(current_state, dict) else None
             )
             trigger = ctx.triggered_id
-       
+
             if trigger == "btn_close":
                 return None
 
@@ -1905,7 +1917,7 @@ class TapMap:
 
             if route.action == "apply":
                 return route.modal_state
-              
+
             return no_update
 
         @self.app.callback(
@@ -1926,7 +1938,7 @@ class TapMap:
         )
         def render_map(ui_view: Any, selected_country: Any, camera_mode: Any) -> Any:
             view = self._ensure_dict(ui_view)
-            fit_connections = (camera_mode == "connections")
+            fit_connections = camera_mode == "connections"
 
             if "points" not in view:
                 return no_update
@@ -1953,6 +1965,7 @@ class TapMap:
             Output("selected_country", "data"),
             Output("camera_mode", "data"),
             Input("key_action", "data"),
+            Input("menu_fit_connections", "n_clicks"),
             Input(
                 {
                     "type": "insights-entry",
@@ -1967,24 +1980,26 @@ class TapMap:
         )
         def update_map_state(
             key_action: Any,
+            _fit_connections: int,
             _clicks_country: list[int],
             current_country: Any,
             current_camera_mode: Any,
         ) -> tuple[Any, Any]:
-
+            """Return the selected country and camera mode for a fit toggle or country click."""
             trigger_id = ctx.triggered_id
 
-            # Keyboard
+            # Z and the modebar button arrive as key_action
+            if trigger_id == "menu_fit_connections" or (
+                trigger_id == "key_action"
+                and isinstance(key_action, dict)
+                and key_action.get("action") == ACTION_ZOOM_CONNECTIONS
+            ):
+                if current_camera_mode == "connections":
+                    return None, None
+
+                return None, "connections"
+
             if trigger_id == "key_action":
-                if (
-                    isinstance(key_action, dict)
-                    and key_action.get("action") == ACTION_ZOOM_CONNECTIONS
-                ):
-                    if current_camera_mode == "connections":
-                        return None, None
-
-                    return None, "connections"
-
                 return no_update, no_update
 
             # Country selection
@@ -2011,22 +2026,25 @@ class TapMap:
 
         @self.app.callback(
             Output("selected_country", "data", allow_duplicate=True),
+            Output("camera_mode", "data", allow_duplicate=True),
             Output("map", "relayoutData"),
             Input("map", "relayoutData"),
             prevent_initial_call=True,
         )
-        def clear_country_on_map_reset(relayout_data: Any) -> tuple[Any, Any]:
-            """Clear the selected country when the map's Reset button is used."""
+        def clear_country_on_map_reset(relayout_data: Any) -> tuple[Any, Any, Any]:
+            """Clear the selected country and camera mode when the map's Reset button is used."""
             if not self._is_map_reset(relayout_data):
-                return no_update, no_update
+                return no_update, no_update, no_update
 
             # Dash ignores unchanged props; clearing relayoutData lets the next
             # identical Reset event trigger this callback again.
-            return None, None
+            return None, None, None
 
     def _register_status_callbacks(self) -> None:
         @self.app.callback(
-            Output("status_bar", "children"),
+            Output("status_text", "children"),
+            Output("btn_geodb_age_warning", "hidden"),
+            Output("status_geo_attribution", "children"),
             Input("model_snapshot", "data"),
             Input("status_cache", "data"),
             Input("status_flash", "data"),
@@ -2035,8 +2053,8 @@ class TapMap:
             snapshot: Any,
             status_cache_data: StatusCounts,
             status_flash: Any,
-        ) -> list[Any]:
-            """Render the status text, or a flash message, and the GeoIP attribution."""
+        ) -> tuple[str, bool, Any]:
+            """Return the status text or flash, the warning hidden state, and the attribution."""
             text = render_status_text(
                 snapshot=snapshot,
                 status_cache_data=status_cache_data,
@@ -2044,7 +2062,11 @@ class TapMap:
                 myloc_label=self._myloc_label(),
                 to_int=self._to_int,
             )
-            return [html.Span(text), render_geo_attribution(self.model.geoinfo.provider)]
+            return (
+                text,
+                not self._is_geodb_outdated(),
+                render_geo_attribution(self.model.geoinfo.provider),
+            )
 
     def _register_insights_callbacks(self) -> None:
         @self.app.callback(
@@ -2345,11 +2367,7 @@ class TapMap:
             try:
                 lock = json.loads(self._lock_path.read_text(encoding="utf-8"))
 
-                if (
-                    isinstance(lock, dict)
-                    and "pid" in lock
-                    and "create_time" in lock
-                ):
+                if isinstance(lock, dict) and "pid" in lock and "create_time" in lock:
                     running_process = psutil.Process(int(lock["pid"]))
 
                     if running_process.create_time() == float(lock["create_time"]):

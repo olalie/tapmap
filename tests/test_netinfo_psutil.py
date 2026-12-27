@@ -1,4 +1,5 @@
 """Test normalization of psutil network connections."""
+
 import socket
 from types import SimpleNamespace
 

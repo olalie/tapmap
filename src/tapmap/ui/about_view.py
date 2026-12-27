@@ -153,9 +153,7 @@ def render_about(
         ("Browser launch", "Enabled" if launch_browser else "Disabled"),
         (
             "Cache retention",
-            "Until Clear cache"
-            if cache_retention_min == 0
-            else f"{cache_retention_min} min",
+            "Until Clear cache" if cache_retention_min == 0 else f"{cache_retention_min} min",
         ),
     ]
 
@@ -198,7 +196,9 @@ def render_about(
                     rel="noopener noreferrer",
                 ),
             ]
-        ) if geo_provider == "dbip" else None,
+        )
+        if geo_provider == "dbip"
+        else None,
         html.P(
             [
                 "This product includes GeoLite Data created by MaxMind, available from ",
@@ -210,7 +210,9 @@ def render_about(
                 ),
                 ".",
             ]
-        ) if geo_provider == "maxmind" else None,
+        )
+        if geo_provider == "maxmind"
+        else None,
         html.H2("Location"),
         kv_table(location_rows),
         html.H2("Notifications"),
@@ -218,8 +220,9 @@ def render_about(
         html.H2("Runtime"),
         kv_table(runtime_rows),
         html.H2("Project"),
-        html.P("TapMap is free and open source, "
-               "developed by Ola Lie at TIP Teknologi i Praksis AS."),
+        html.P(
+            "TapMap is free and open source, developed by Ola Lie at TIP Teknologi i Praksis AS."
+        ),
         html.Ul(
             [
                 html.Li(

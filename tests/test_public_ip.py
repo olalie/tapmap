@@ -116,9 +116,7 @@ def test_get_public_ip_returns_first_valid_candidate(monkeypatch) -> None:
     monkeypatch.setattr(
         public_ip,
         "iter_public_ip_candidates",
-        lambda timeout_s=public_ip.DEFAULT_TIMEOUT_S: iter(
-            ["203.0.113.30", "2001:db8::30"]
-        ),
+        lambda timeout_s=public_ip.DEFAULT_TIMEOUT_S: iter(["203.0.113.30", "2001:db8::30"]),
     )
 
     result = public_ip.get_public_ip()

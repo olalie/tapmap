@@ -2,6 +2,8 @@
 
 from typing import Any
 
+import pytest
+
 from tapmap.model.model import Connection, Model
 
 _APP_CONNECTION_FIELDS = {
@@ -25,17 +27,26 @@ def test_service_scope_classifies_addresses() -> None:
     assert Model._service_scope("bad-ip") == "UNKNOWN"
 
 
-def test_bind_scope_classifies_addresses() -> None:
-    """Verify bind scope classification for common bind addresses."""
-    assert Model._bind_scope("127.0.0.1") == "LOCAL"
-    assert Model._bind_scope("::1") == "LOCAL"
-    assert Model._bind_scope("192.168.1.10") == "LAN"
-    assert Model._bind_scope("fe80::1") == "LAN"
-    assert Model._bind_scope("8.8.8.8") == "PUBLIC"
-    assert Model._bind_scope("0.0.0.0") == "PUBLIC"
-    assert Model._bind_scope("::") == "PUBLIC"
-    assert Model._bind_scope(None) == "UNKNOWN"
-    assert Model._bind_scope("bad-ip") == "UNKNOWN"
+@pytest.mark.parametrize(
+    ("ip", "expected"),
+    [
+        ("0.0.0.0", "ALL"),
+        ("::", "ALL"),
+        ("0:0:0:0:0:0:0:0", "ALL"),
+        ("8.8.8.8", "PUBLIC"),
+        ("2001:4860:4860::8888", "PUBLIC"),
+        ("192.168.1.10", "LAN"),
+        ("fe80::1", "LAN"),
+        ("127.0.0.1", "LOCAL"),
+        ("::1", "LOCAL"),
+        (None, "UNKNOWN"),
+        ("", "UNKNOWN"),
+        ("bad-ip", "UNKNOWN"),
+    ],
+)
+def test_bind_scope_classifies_addresses(ip: str | None, expected: str) -> None:
+    """Classify wildcard, public, private, loopback, and invalid bind addresses."""
+    assert Model._bind_scope(ip) == expected
 
 
 # --- snapshot() / AppInfo integration ---

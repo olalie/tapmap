@@ -97,12 +97,20 @@ def _decide_map_click(
 
     return {"screen": "map_click", "t": now_iso, "payload": {"click_data": click_data}}
 
+
 def _decide_internal_navigation(
     *,
     trigger: Any,
     now_iso: str,
 ) -> dict[str, Any] | None:
-    """Return modal_state for internal modal navigation."""
+    """Return modal_state for navigation buttons in the modal and the status bar."""
+    if trigger == "btn_geodb_age_warning":
+        return {
+            "screen": "menu_geodb_management",
+            "t": now_iso,
+            "payload": {},
+        }
+
     if trigger == "btn_view_log":
         return {
             "screen": "menu_insights_log",
@@ -183,6 +191,7 @@ def _decide_insights_entry_click(
         "payload": {"category": category, "value": value},
     }
 
+
 def decide_modal_route(
     *,
     trigger: Any,
@@ -221,7 +230,7 @@ def decide_modal_route(
     )
     if next_state is not None:
         return ModalRoute(action="apply", modal_state=next_state)
-    
+
     next_state = _decide_internal_navigation(
         trigger=trigger,
         now_iso=now_iso,

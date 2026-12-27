@@ -34,7 +34,7 @@ def test_timeline_specific_bit_positions() -> None:
     """Reflect the exact bitmask pattern in character positions."""
     # m=0b101: bits 0 and 2 set → positions 27 and 29 filled (oldest-left layout)
     result = _timeline(0b101)
-    chars = result[1:-1]   # strip surrounding brackets
+    chars = result[1:-1]  # strip surrounding brackets
     assert len(chars) == HISTORY_WINDOW_DAYS
     # Positions 0..26 (indices for bits 29..3): all empty
     assert all(c == BOX_EMPTY for c in chars[:27])

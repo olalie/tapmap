@@ -9,9 +9,6 @@ _KEYBOARD_JS_PATH = (
     Path(__file__).resolve().parent.parent / "src" / "tapmap" / "assets" / "keyboard.js"
 )
 
-# Z is dispatched by modebar.js rather than keyboard.js.
-_KEYS_SENT_OUTSIDE_KEYBOARD_JS = {"z"}
-
 
 def _js_shortcut_keys() -> set[str]:
     """Return single-character shortcuts allowlisted by keyboard.js."""
@@ -27,9 +24,11 @@ class DummyDatetime:
     @classmethod
     def now(cls):
         """Return fixed datetime."""
+
         class _T:
             def isoformat(self):
                 return "2026-01-01T00:00:00"
+
         return _T()
 
 
@@ -157,7 +156,7 @@ def test_keyboard_js_allows_every_single_letter_key_map_action() -> None:
         token.strip("_") for token in keyboard.KEY_MAP if len(token.strip("_")) == 1
     }
 
-    assert single_letter_tokens - _KEYS_SENT_OUTSIDE_KEYBOARD_JS <= _js_shortcut_keys()
+    assert single_letter_tokens <= _js_shortcut_keys()
 
 
 def test_keyboard_js_guards_modifier_keys_before_shortcut_dispatch() -> None:

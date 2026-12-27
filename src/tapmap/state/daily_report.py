@@ -175,10 +175,7 @@ def build_recurrence_examples(
             result.append((cat, None, None))
         else:
             name, bitmask = entry
-            days = [
-                bool((bitmask >> i) & 1)
-                for i in range(HISTORY_WINDOW_DAYS - 1, -1, -1)
-            ]
+            days = [bool((bitmask >> i) & 1) for i in range(HISTORY_WINDOW_DAYS - 1, -1, -1)]
             result.append((cat, name, days))
     return result
 
@@ -258,8 +255,7 @@ def build_activity_pattern(
     app_fraction = compute_activity_days_fraction(app_state, history_days)
     country_fraction = compute_activity_days_fraction(country_state, history_days)
     app_has_activity = any(
-        isinstance(item.get("m"), int) and item["m"].bit_count() > 0
-        for item in app_state.values()
+        isinstance(item.get("m"), int) and item["m"].bit_count() > 0 for item in app_state.values()
     )
     country_has_activity = any(
         isinstance(item.get("m"), int) and item["m"].bit_count() > 0
@@ -274,27 +270,17 @@ def build_activity_pattern(
     else:
         core_fraction = 0.0
     if core_fraction >= STABLE_ACTIVITY_THRESHOLD:
-        return (
-            "Most activity-days came from recurring connections."
-        )
+        return "Most activity-days came from recurring connections."
     if core_fraction < VARIABLE_ACTIVITY_THRESHOLD:
-        return (
-            "Short-lived connections made up a larger share across the period."
-        )
-    return (
-        "Recurring and short-lived connections appeared throughout the period."
-    )
+        return "Short-lived connections made up a larger share across the period."
+    return "Recurring and short-lived connections appeared throughout the period."
 
 
 def build_intro_text(history_days: int) -> str:
     """Return summary of available connection history."""
     history_days_text = format_count(history_days)
     if history_days < MIN_RELIABLE_HISTORY_DAYS:
-        day_label = (
-            "one day"
-            if history_days == 1
-            else f"the last {history_days_text} days"
-        )
+        day_label = "one day" if history_days == 1 else f"the last {history_days_text} days"
         return (
             f"TapMap currently has connection data from only {day_label}. "
             "The report will become more reliable with more history."
@@ -332,7 +318,7 @@ def build_applications_summary(
         )
     else:
         distribution_text = "Most apps were active throughout the period."
-        
+
     return (
         f"{application_total_text.capitalize()} "
         f"{application_label} used the internet during this period. "
@@ -388,10 +374,7 @@ def build_providers_concentration_narrative(concentration: ProviderConcentration
     if total == 0:
         return ""
     if total == 1:
-        return (
-            "Most observed activity was handled by "
-            "a relatively small group of providers."
-        )
+        return "Most observed activity was handled by a relatively small group of providers."
     cumulative_pcts = concentration["cumulative_pcts"]
     top_50_count = next(
         (i + 1 for i, pct in enumerate(cumulative_pcts) if pct >= 50.0),
@@ -399,13 +382,9 @@ def build_providers_concentration_narrative(concentration: ProviderConcentration
     )
     provider_50_fraction = top_50_count / total
     if provider_50_fraction <= PROVIDER_HIGH_CONCENTRATION_THRESHOLD:
-        return (
-            "Most activity came through a few providers."
-        )
+        return "Most activity came through a few providers."
     if provider_50_fraction <= PROVIDER_MODERATE_CONCENTRATION_THRESHOLD:
-        return (
-            "At least half of the activity came through a few providers."
-        )
+        return "At least half of the activity came through a few providers."
     return "Activity was spread across many providers."
 
 
@@ -452,9 +431,8 @@ def build_report_data(insights: dict[str, Any]) -> DailyReportData:
 
     concentration = build_provider_concentration(provider_state)
     providers_narrative = build_providers_concentration_narrative(concentration)
-    providers_full_summary = (
-        build_providers_summary(concentration)
-        + (f" {providers_narrative}" if providers_narrative else "")
+    providers_full_summary = build_providers_summary(concentration) + (
+        f" {providers_narrative}" if providers_narrative else ""
     )
 
     country_counts = build_recurrence_counts(country_state, history_days)

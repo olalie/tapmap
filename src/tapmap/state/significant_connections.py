@@ -15,6 +15,7 @@ _DEFERRED_VERIFICATION_ATTRS = (
     "app_signature_state_details",
 )
 
+
 class SignificantConnections:
     """Own the Significant Connections event history, oldest first, bounded to MAX_ENTRIES."""
 

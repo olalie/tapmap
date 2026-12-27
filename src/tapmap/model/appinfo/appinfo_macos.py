@@ -87,13 +87,11 @@ class MacOSAppInfoBackend:
 
         Only called when resolve_identity() found a readable Mach-O file.
         """
-        signature_state, signature_state_details, publisher = (
-            macos_signature_info.check_signature(exe_path)
+        signature_state, signature_state_details, publisher = macos_signature_info.check_signature(
+            exe_path
         )
 
-        if signature_state == "DeveloperSigned" and macos_signature_info.check_notarized(
-            exe_path
-        ):
+        if signature_state == "DeveloperSigned" and macos_signature_info.check_notarized(exe_path):
             signature_state_details = "Notarized"
 
         return ApplicationMetadata(

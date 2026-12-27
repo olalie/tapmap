@@ -14,6 +14,7 @@ import maxminddb
 
 class GeoResult(TypedDict):
     """Define a normalized lookup result for the application."""
+
     lat: float | None
     lon: float | None
     city: str | None
@@ -51,12 +52,18 @@ class GeoInfo:
         self._provider: Literal["maxmind", "dbip", "none"] = "none"
         self._city_reader: maxminddb.Reader | None = None
         self._asn_reader: maxminddb.Reader | None = None
+        self._oldest_build_epoch: int | None = None
         self._ip_cache: OrderedDict[str, GeoResult] = OrderedDict()
 
     @property
     def provider(self) -> Literal["maxmind", "dbip", "none"]:
         """Return the provider of the open readers, or "none"."""
         return self._provider
+
+    @property
+    def oldest_build_epoch(self) -> int | None:
+        """Return the older MMDB build_epoch of the open City and ASN readers, or None."""
+        return self._oldest_build_epoch
 
     @property
     def enabled(self) -> bool:
@@ -72,11 +79,13 @@ class GeoInfo:
     ) -> None:
         """Replace the open readers with readers for one provider's City and ASN files.
 
-        Clear cached lookups on success.
+        Clear cached lookups and record the older build_epoch of the pair on success.
 
         Raises:
             OSError, maxminddb.InvalidDatabaseError: A file cannot be opened. The
                 current readers, provider and cache stay unchanged.
+            Exception: The build_epoch of a new reader cannot be read or compared. The
+                new readers are closed; the current state stays unchanged.
         """
         city_reader = maxminddb.open_database(city_db)
         try:
@@ -85,9 +94,20 @@ class GeoInfo:
             city_reader.close()
             raise
 
+        try:
+            # Metadata is parsed when a reader opens; reading it does not access the file.
+            oldest_build_epoch = min(
+                city_reader.metadata().build_epoch, asn_reader.metadata().build_epoch
+            )
+        except BaseException:
+            city_reader.close()
+            asn_reader.close()
+            raise
+
         self.close()
         self._city_reader = city_reader
         self._asn_reader = asn_reader
+        self._oldest_build_epoch = oldest_build_epoch
         self._provider = provider
 
     def close(self) -> None:
@@ -99,6 +119,7 @@ class GeoInfo:
             self._asn_reader.close()
             self._asn_reader = None
         self._provider = "none"
+        self._oldest_build_epoch = None
         self._ip_cache.clear()
 
     def __enter__(self) -> GeoInfo:

@@ -732,6 +732,23 @@ summary.mx-acc-header:hover {
   align-items: center;
 }
 
+/* Same yellow as an unknown application verification. Shown only while the
+   status bar age warning button is visible, so the open modal follows each poll. */
+.mx-geodb-age-warning {
+  display: none;
+  color: #ffff00;
+  margin: 0 0 12px 0;
+}
+
+.app:has(#btn_geodb_age_warning:not([hidden])) .mx-geodb-age-warning {
+  display: block;
+}
+
+.mx-geodb-age-warning::before {
+  content: "\26A0";
+  margin-right: 8px;
+}
+
 /* Path row */
 
 .mx-path-row {
@@ -936,6 +953,24 @@ summary.mx-acc-header:hover {
 
 .status-bar__geo {
   margin-left: auto;
+}
+
+.status-bar__warning {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0 6px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #ffff00;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.status-bar__warning:focus-visible {
+  outline: 1px solid #ffff00;
+  outline-offset: 2px;
 }
 
 /* Insights Log viewer */

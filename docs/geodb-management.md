@@ -104,7 +104,7 @@ A restart is not normally required.
 
 ## Opening GeoIP Database Management
 
-Open GeoIP Database Management from the Tools menu or press **G**.
+Open GeoIP Database Management from the Tools menu or press **G**. When the database age warning is shown, you can also click the warning icon in the status line.
 
 <img src="../images/geodb-menu.png" alt="GeoIP Database Management menu" width="220">
 
@@ -119,6 +119,12 @@ GeoIP Database Management can be used to:
 When databases are installed, the active provider is marked **Active** and shows the date of the installed databases.
 
 ## Updating databases
+
+#### Database age warning
+
+When the City or ASN database in use is more than 30 days old, a yellow warning icon appears before **IP Geolocation by** in the status line. Its tooltip, and GeoIP Database Management, show **GeoIP databases are more than 30 days old.** Click the icon, or press Enter or Space while it has focus, to open GeoIP Database Management.
+
+TapMap determines the age from the build date stored in the open database files. It does not contact the provider. The warning does not mean that a newer version is available; click **Update databases** to check. The warning disappears when the databases in use are no longer more than 30 days old.
 
 #### Updating from GeoIP Database Management
 

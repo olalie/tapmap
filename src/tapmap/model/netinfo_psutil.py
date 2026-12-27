@@ -141,12 +141,11 @@ class PsutilNetInfo:
             return addr.ip, addr.port
         except AttributeError:
             return addr[0], addr[1]
-    
-    @staticmethod   
+
+    @staticmethod
     def _socket_family(family):
         if family == socket.AF_INET:
             return "IPv4"
         if family == socket.AF_INET6:
             return "IPv6"
         return None
-

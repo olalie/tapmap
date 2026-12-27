@@ -76,9 +76,7 @@ def test_pipeline_requires_identity_then_builds_and_verifies_before_packaging(
     )
     monkeypatch.setattr(build_macos, "setup", lambda: order.append("setup"))
     monkeypatch.setattr(build_macos, "run_tests", lambda: order.append("run_tests"))
-    monkeypatch.setattr(
-        build_macos, "build_application", lambda: order.append("build_application")
-    )
+    monkeypatch.setattr(build_macos, "build_application", lambda: order.append("build_application"))
     monkeypatch.setattr(build_macos, "verify_application", lambda: order.append("verify"))
     monkeypatch.setattr(build_macos, "package_release", lambda: order.append("package_release"))
     monkeypatch.setattr(build_macos, "verify_package", lambda: order.append("verify_package"))
@@ -120,9 +118,7 @@ def test_pipeline_without_package_never_requires_a_real_identity(monkeypatch) ->
     order: list[str] = []
     monkeypatch.setattr(build_macos, "setup", lambda: order.append("setup"))
     monkeypatch.setattr(build_macos, "run_tests", lambda: order.append("run_tests"))
-    monkeypatch.setattr(
-        build_macos, "build_application", lambda: order.append("build_application")
-    )
+    monkeypatch.setattr(build_macos, "build_application", lambda: order.append("build_application"))
     monkeypatch.setattr(build_macos, "verify_application", lambda: order.append("verify"))
 
     build_macos.pipeline(package=False)
