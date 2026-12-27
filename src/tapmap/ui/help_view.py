@@ -179,7 +179,7 @@ def render_help() -> list[Any]:
         html.H2("Menu"),
         html.P(
             "The menu is organized into the expandable sections INSIGHTS, NETWORK, TOOLS, and "
-            "INFO, followed by Technical details (T) and Exit (X)."
+            "INFO, followed by Fit connections (Z), Technical details (T), and Exit (X)."
         ),
         html.Table(
             className="mx-table mx-kv",
@@ -311,7 +311,7 @@ def render_help() -> list[Any]:
                         html.Tr([html.Td("C"), html.Td("Clear cache"), html.Td("Status")]),
                         html.Tr([html.Td("H"), html.Td("Help"), html.Td("Window")]),
                         html.Tr([html.Td("A"), html.Td("About"), html.Td("Window")]),
-                        html.Tr([html.Td("Z"), html.Td("Fit mapped connections"), html.Td("Map")]),
+                        html.Tr([html.Td("Z"), html.Td("Fit connections"), html.Td("Map")]),
                         html.Tr(
                             [
                                 html.Td("T"),
@@ -418,8 +418,9 @@ def render_help() -> list[Any]:
                 html.Br(),
                 "Click a map marker for connection details and application information.",
                 html.Br(),
-                "Use the Fit Connections button in the Plotly toolbar (top right), or "
-                "press Z, to fit all mapped connections.",
+                "To fit all mapped connections, select Fit connections (Z) in the menu, press Z, "
+                "or use the Fit connections button in the Plotly toolbar (top right). Use any of "
+                "them again to return to the default map view.",
                 html.Br(),
                 "Click a country in the Insights panel to zoom to that country.",
             ]

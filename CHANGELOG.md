@@ -7,8 +7,10 @@
 - Open ports now shows the bind scope **ALL** for sockets bound to all local addresses (`0.0.0.0` or `::`). **PUBLIC** is now used only for specific public IP addresses.
 - Adjusted the column widths in Open ports. Hovering over a column heading in a table window now shows its full text.
 - **Technical details (T)** has moved from the NETWORK section to the main menu, directly above **Exit (X)**.
+- Added **Fit connections (Z)** to the main menu, directly above **Technical details (T)**. It works like the Z shortcut and the map toolbar button: use it again to return to the default map view.
 
 ### Fixes
+- Fixed the map returning to the fitted view when connections were updated after **Reset**. Fit connections now also works the first time it is used after **Reset**.
 - Fixed an issue where clicking inside a window could replace its title with a loading spinner.
 - Failures to open the browser are now written to the TapMap log. Previously, they were ignored without any message.
 

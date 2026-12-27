@@ -151,7 +151,9 @@ class TapMap:
             "menu_exit",
         }
     )
-    MENU_COMMANDS: ClassVar[frozenset[str]] = frozenset({"menu_clear_cache", "menu_export_cache"})
+    MENU_COMMANDS: ClassVar[frozenset[str]] = frozenset(
+        {"menu_clear_cache", "menu_export_cache", "menu_fit_connections"}
+    )
 
     MIN_FLASH_S = 3.0
 
@@ -1178,6 +1180,7 @@ class TapMap:
             Input("menu_help", "n_clicks"),
             Input("menu_clear_cache", "n_clicks"),
             Input("menu_autostart", "n_clicks", allow_optional=True),
+            Input("menu_fit_connections", "n_clicks"),
             Input("menu_exit", "n_clicks"),
             State("menu_open", "data"),
             State("insights_on", "data"),
@@ -1201,6 +1204,7 @@ class TapMap:
             _help: int,
             _clear: int,
             _autostart: int | None,
+            _fit_connections: int,
             _exit: int,
             menu_open: Any,
             insights_on: Any,
@@ -1961,6 +1965,7 @@ class TapMap:
             Output("selected_country", "data"),
             Output("camera_mode", "data"),
             Input("key_action", "data"),
+            Input("menu_fit_connections", "n_clicks"),
             Input(
                 {
                     "type": "insights-entry",
@@ -1975,24 +1980,26 @@ class TapMap:
         )
         def update_map_state(
             key_action: Any,
+            _fit_connections: int,
             _clicks_country: list[int],
             current_country: Any,
             current_camera_mode: Any,
         ) -> tuple[Any, Any]:
-
+            """Return the selected country and camera mode for a fit toggle or country click."""
             trigger_id = ctx.triggered_id
 
-            # Keyboard
+            # Z and the modebar button arrive as key_action
+            if trigger_id == "menu_fit_connections" or (
+                trigger_id == "key_action"
+                and isinstance(key_action, dict)
+                and key_action.get("action") == ACTION_ZOOM_CONNECTIONS
+            ):
+                if current_camera_mode == "connections":
+                    return None, None
+
+                return None, "connections"
+
             if trigger_id == "key_action":
-                if (
-                    isinstance(key_action, dict)
-                    and key_action.get("action") == ACTION_ZOOM_CONNECTIONS
-                ):
-                    if current_camera_mode == "connections":
-                        return None, None
-
-                    return None, "connections"
-
                 return no_update, no_update
 
             # Country selection
@@ -2019,18 +2026,19 @@ class TapMap:
 
         @self.app.callback(
             Output("selected_country", "data", allow_duplicate=True),
+            Output("camera_mode", "data", allow_duplicate=True),
             Output("map", "relayoutData"),
             Input("map", "relayoutData"),
             prevent_initial_call=True,
         )
-        def clear_country_on_map_reset(relayout_data: Any) -> tuple[Any, Any]:
-            """Clear the selected country when the map's Reset button is used."""
+        def clear_country_on_map_reset(relayout_data: Any) -> tuple[Any, Any, Any]:
+            """Clear the selected country and camera mode when the map's Reset button is used."""
             if not self._is_map_reset(relayout_data):
-                return no_update, no_update
+                return no_update, no_update, no_update
 
             # Dash ignores unchanged props; clearing relayoutData lets the next
             # identical Reset event trigger this callback again.
-            return None, None
+            return None, None, None
 
     def _register_status_callbacks(self) -> None:
         @self.app.callback(

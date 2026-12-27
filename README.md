@@ -264,7 +264,7 @@ Inspect connections that could not be geolocated and therefore do not appear on 
 | C   | Clear cache |
 | H   | Help |
 | A   | About |
-| Z   | Fit Connections |
+| Z   | Fit connections |
 | T   | Toggle Technical details |
 | X   | Exit |
 | ESC | Close window |

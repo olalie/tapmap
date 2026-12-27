@@ -1579,24 +1579,24 @@ _RESET_RELAYOUT = {
 @pytest.mark.parametrize(
     ("relayout_data", "expected"),
     [
-        (_RESET_RELAYOUT, (None, None)),
+        (_RESET_RELAYOUT, (None, None, None)),
         (
             {"geo.center.lon": 10.5, "geo.center.lat": 59.9, "geo.projection.scale": 2},
-            (dash.no_update, dash.no_update),
+            (dash.no_update, dash.no_update, dash.no_update),
         ),
-        ({"geo.projection.scale": 4}, (dash.no_update, dash.no_update)),
-        (None, (dash.no_update, dash.no_update)),
+        ({"geo.projection.scale": 4}, (dash.no_update, dash.no_update, dash.no_update)),
+        (None, (dash.no_update, dash.no_update, dash.no_update)),
     ],
 )
-def test_map_reset_callback_clears_selection_only_on_reset(
-    tmp_path: Path, relayout_data: Any, expected: tuple[Any, Any]
+def test_map_reset_callback_clears_map_state_only_on_reset(
+    tmp_path: Path, relayout_data: Any, expected: tuple[Any, Any, Any]
 ) -> None:
-    """Clear selection and relayout data on Reset; preserve both for other events."""
+    """Clear selection, fit state and relayout data on Reset; preserve them for other events."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         spec = _callback_by_outputs_and_input(
             app,
-            {("selected_country", "data"), ("map", "relayoutData")},
+            {("selected_country", "data"), ("camera_mode", "data"), ("map", "relayoutData")},
             ("map", "relayoutData"),
         )
 
@@ -1609,22 +1609,62 @@ def test_map_reset_callback_clears_selection_only_on_reset(
         app.close()
 
 
-def test_zoom_connections_still_clears_selected_country(tmp_path: Path) -> None:
-    """Clear country selection and enable connection fitting for the zoom action."""
+_FIT_KEY_ACTION = {"action": ACTION_ZOOM_CONNECTIONS, "t": "2026-10-23T12:00:00"}
+
+
+@pytest.mark.parametrize(
+    ("input_id", "value", "key_action"),
+    [
+        pytest.param(("key_action", "data"), _FIT_KEY_ACTION, _FIT_KEY_ACTION, id="key-action"),
+        pytest.param(("menu_fit_connections", "n_clicks"), 1, None, id="menu"),
+    ],
+)
+def test_fit_connections_toggles_and_clears_selected_country(
+    tmp_path: Path, input_id: tuple[str, str], value: Any, key_action: Any
+) -> None:
+    """Fit on the first activation and return to the default view on the next."""
     app = TapMap(_runtime_ctx(tmp_path))
     try:
         spec = _callback_by_outputs_and_input(
+            app, {("selected_country", "data"), ("camera_mode", "data")}, input_id
+        )
+        triggered = {"prop_id": ".".join(input_id), "value": value}
+
+        assert _run_callback(spec, triggered, key_action, 1, [], "NO", None) == (
+            None,
+            "connections",
+        )
+        assert _run_callback(spec, triggered, key_action, 1, [], None, "connections") == (
+            None,
+            None,
+        )
+    finally:
+        app.close()
+
+
+def test_fit_connections_menu_item_precedes_technical_details_and_closes_menu(
+    tmp_path: Path,
+) -> None:
+    """Place the item directly above Technical details and close the menu when selected."""
+    app = TapMap(_runtime_ctx(tmp_path))
+    try:
+        items = _find_by_id(app.app.layout(), "menu_panel").children
+        ids = [getattr(item, "id", None) for item in items]
+        index = ids.index("menu_fit_connections")
+        assert items[index].children == "Fit connections (Z)"
+        assert ids[index + 1] == "menu_technical_details"
+
+        spec = _callback_by_outputs_and_input(
             app,
-            {("selected_country", "data"), ("camera_mode", "data")},
-            ("key_action", "data"),
+            {("menu_open", "data"), ("insights_on", "data"), ("technical_details_on", "data")},
+            ("menu_fit_connections", "n_clicks"),
         )
-        key_action = {"action": ACTION_ZOOM_CONNECTIONS, "t": "2026-10-23T12:00:00"}
+        inputs = [None] * len(spec["inputs"])
+        triggered = {"prop_id": "menu_fit_connections.n_clicks", "value": 1}
 
-        result = _run_callback(
-            spec, {"prop_id": "key_action.data", "value": key_action}, key_action, [], "NO", None
-        )
+        result = _run_callback(spec, triggered, *inputs, True, False, False)
 
-        assert result == (None, "connections")
+        assert result == (False, dash.no_update, dash.no_update)
     finally:
         app.close()
 

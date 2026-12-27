@@ -10,15 +10,15 @@ const observer = new MutationObserver(() => {
     }
 
     // Already added.
-    if (document.querySelector('[aria-label="Fit Connections"]')) {
+    if (document.querySelector('[aria-label="Fit connections"]')) {
         observer.disconnect();
         return;
     }
 
     const fitButton = groups[2].lastElementChild.cloneNode(true);
 
-    fitButton.setAttribute("data-title", "Fit Connections");
-    fitButton.setAttribute("aria-label", "Fit Connections");
+    fitButton.setAttribute("data-title", "Fit connections");
+    fitButton.setAttribute("aria-label", "Fit connections");
 
     // Replace the Reset icon.
     fitButton.querySelector("svg").outerHTML = `

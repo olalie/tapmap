@@ -177,6 +177,7 @@ def render_layout(
                         ],
                         className="mx-acc-section",
                     ),
+                    _menu_button("Fit connections (Z)", "menu_fit_connections"),
                     _menu_toggle_button(
                         "Technical details (T)",
                         "menu_technical_details",
