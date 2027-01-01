@@ -228,23 +228,44 @@ TapMap 使用 GeoIP 数据库在地图上显示地理位置。
 ![每日活动报告](images/daily_activity_report.png)
 
 #### GeoIP 数据库管理（GeoIP Database Management）
+
+<details>
+<summary>显示截图</summary>
+
 安装和更新 GeoIP 数据库、切换数据库提供商并检查数据库状态。
 
 ![GeoIP 数据库管理](images/geoip_db_mgt.png)
 
+</details>
+
 #### 开放端口（Open ports）
+
+<details>
+<summary>显示截图</summary>
+
 查看本地处于监听状态的 TCP 端口和已绑定的 UDP 端口，包括相关进程和服务。
 
 ![开放端口](images/open-ports.png)
 
+</details>
+
 #### 未显示在地图上的服务（Unmapped public services）
+
+<details>
+<summary>显示截图</summary>
+
 查看无法进行地理定位、因此未显示在地图上的连接。
 
 ![未显示在地图上的服务](images/unmapped-services.png)
 
+</details>
+
 ---
 
 ## 键盘快捷键
+
+<details>
+<summary>显示键盘快捷键</summary>
 
 | 按键 | 操作 |
 |-----|--------|
@@ -265,6 +286,8 @@ TapMap 使用 GeoIP 数据库在地图上显示地理位置。
 | T   | 切换技术详情（Technical details） |
 | X   | 退出（Exit） |
 | ESC | 关闭窗口 |
+
+</details>
 
 ---
 
@@ -333,6 +356,9 @@ Windows 安装程序带有数字签名。不过，在某些情况下（例如版
 
 ## 从源代码运行
 
+<details>
+<summary>显示操作说明</summary>
+
 环境要求：
 
 - Python 3.13+
@@ -367,6 +393,8 @@ Windows 安装程序带有数字签名。不过，在某些情况下（例如版
     python -m tapmap
 
 有关测试、构建、打包、签名和发布工作流，请参阅[构建指南](https://olalie.github.io/tapmap/build/)。
+
+</details>
 
 ---
 

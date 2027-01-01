@@ -228,23 +228,44 @@ Historical analysis of applications, providers, countries, and activity patterns
 ![Daily Activity Report](docs/images/daily_activity_report.png)
 
 #### GeoIP Database Management
+
+<details>
+<summary>Show screenshot</summary>
+
 Install and update GeoIP databases, switch providers, and verify database status.
 
 ![GeoIP Database Management](docs/images/geoip_db_mgt.png)
 
+</details>
+
 #### Open ports
+
+<details>
+<summary>Show screenshot</summary>
+
 View local TCP listening ports and UDP bound ports, including processes and services.
 
 ![Open ports](docs/images/open-ports.png)
 
+</details>
+
 #### Unmapped services
+
+<details>
+<summary>Show screenshot</summary>
+
 Inspect connections that could not be geolocated and therefore do not appear on the map.
 
 ![Unmapped services](docs/images/unmapped-services.png)
 
+</details>
+
 ---
 
 ## Keyboard controls
+
+<details>
+<summary>Show keyboard controls</summary>
 
 | Key | Action |
 |-----|--------|
@@ -265,6 +286,8 @@ Inspect connections that could not be geolocated and therefore do not appear on 
 | T   | Toggle Technical details |
 | X   | Exit |
 | ESC | Close window |
+
+</details>
 
 ---
 
@@ -333,6 +356,9 @@ If Windows displays a SmartScreen warning when running the installer:
 
 ## Run from source
 
+<details>
+<summary>Show instructions</summary>
+
 Requirements:
 
 - Python 3.13+
@@ -367,6 +393,8 @@ Run:
     python -m tapmap
 
 For tests, building, packaging, signing, and release workflows, see the [Build Guide](https://olalie.github.io/tapmap/build/).
+
+</details>
 
 ---
 

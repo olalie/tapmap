@@ -228,23 +228,44 @@ Análisis histórico de aplicaciones, proveedores, países y patrones de activid
 ![Informe diario de actividad](images/daily_activity_report.png)
 
 #### Gestión de bases de datos GeoIP (GeoIP Database Management)
+
+<details>
+<summary>Mostrar captura de pantalla</summary>
+
 Instala y actualiza bases de datos GeoIP, cambia de proveedor y comprueba el estado de las bases de datos.
 
 ![Gestión de bases de datos GeoIP](images/geoip_db_mgt.png)
 
+</details>
+
 #### Puertos abiertos (Open ports)
+
+<details>
+<summary>Mostrar captura de pantalla</summary>
+
 Consulta los puertos locales TCP en escucha y UDP vinculados, incluidos los procesos y servicios correspondientes.
 
 ![Puertos abiertos](images/open-ports.png)
 
+</details>
+
 #### Servicios no representados en el mapa (Unmapped public services)
+
+<details>
+<summary>Mostrar captura de pantalla</summary>
+
 Examina las conexiones que no se han podido geolocalizar y que, por tanto, no aparecen en el mapa.
 
 ![Servicios no representados en el mapa](images/unmapped-services.png)
 
+</details>
+
 ---
 
 ## Atajos de teclado
+
+<details>
+<summary>Mostrar atajos de teclado</summary>
 
 | Tecla | Acción |
 |-----|--------|
@@ -265,6 +286,8 @@ Examina las conexiones que no se han podido geolocalizar y que, por tanto, no ap
 | T   | Activar o desactivar Technical details |
 | X   | Salir (Exit) |
 | ESC | Cerrar ventana |
+
+</details>
 
 ---
 
@@ -333,6 +356,9 @@ Si Windows muestra una advertencia de SmartScreen al ejecutar el instalador:
 
 ## Ejecutar desde el código fuente
 
+<details>
+<summary>Mostrar instrucciones</summary>
+
 Requisitos:
 
 - Python 3.13+
@@ -367,6 +393,8 @@ Ejecuta:
     python -m tapmap
 
 Para obtener información sobre pruebas, compilación, empaquetado, firma y flujos de trabajo de publicación, consulta la [guía de compilación](https://olalie.github.io/tapmap/build/).
+
+</details>
 
 ---
 
