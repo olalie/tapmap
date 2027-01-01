@@ -15,6 +15,7 @@ ARCHITECTURE_PATH = ROOT / "ARCHITECTURE.md"
 ARCHITECTURE_DOC_PATH = Path("architecture.md")
 SECURITY_PATH = ROOT / "SECURITY.md"
 SECURITY_DOC_PATH = Path("security.md")
+GITHUB_DOCS_URL = "https://github.com/olalie/tapmap/blob/main/docs/"
 
 EXCLUDE_DIRS = {
     "__pycache__",
@@ -39,6 +40,14 @@ def write_home_page() -> None:
     content = content.replace("(docs/images/", "(images/")
     content = content.replace('src="docs/images/', 'src="images/')
     content = content.replace("(PRIVACY.md)", "(privacy.md)")
+    content = content.replace("(docs/README_", f"({GITHUB_DOCS_URL}README_")
+    content = content.replace(
+        "Want to say thanks? Click the ⭐ at the top of the page.",
+        "Want to say thanks? [Give TapMap a ⭐](https://github.com/olalie/tapmap).",
+    )
+    # Python-Markdown skips Markdown inside HTML blocks without this attribute.
+    content = content.replace('<div align="center">', '<div align="center" markdown>')
+    content = content.replace("<details>", "<details markdown>")
 
     with mkdocs_gen_files.open(INDEX_PATH, "w") as file:
         file.write(content)

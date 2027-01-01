@@ -5,6 +5,25 @@ site_description: Documentation for TapMap
 
 theme:
   name: material
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
   features:
     - navigation.instant
     - navigation.tracking
@@ -14,6 +33,7 @@ theme:
 
 markdown_extensions:
   - admonition
+  - md_in_html
   - pymdownx.snippets:
       base_path:
         - ..
@@ -39,6 +59,9 @@ plugins:
             filters:
               - "!^_[^_]"
             members_order: source
+
+exclude_docs: |
+  README_*.md
 
 nav:
   - Home: index.md

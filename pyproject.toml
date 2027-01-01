@@ -1,7 +1,7 @@
 [project]
 name = "tapmap"
 version = "1.16.2"
-description = "Watch your computer connect across the internet in real time. Discover the world behind your apps."
+description = "See which apps on your computer connect where, on a live world map. Explore your network activity, view a rolling 30-day history and get notified of significant new connections."
 requires-python = ">=3.13"
 authors = [
     { name = "Ola Lie", email = "ola@tip.no" }
